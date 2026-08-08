@@ -1,14 +1,11 @@
 """对局状态机（T02）：终局判定与状态持久化。
 
 Game 是对局管理的心脏：持有棋盘、轮次、历史、自然限着时钟与重复局面计数；
-apply() 校验并落子后自动判终；to_dict/from_dict + save_game/load_game 提供
-原子落盘与崩溃恢复（T03/T06 依赖）。
+apply() 校验并落子后自动判终；to_dict/from_dict 提供序列化的唯一事实来源，
+原子落盘与崩溃恢复由 GameLoop（protocol.py）承担（T03/T06 依赖）。
 """
 
 import ast
-import json
-import os
-import tempfile
 
 from .rules import Board, opponent, color_of, EMPTY
 
@@ -223,23 +220,6 @@ class Game:
             reason=d.get("reason"),
         )
 
-
-def save_game(game, path):
-    """原子落盘：写临时文件后替换，避免写一半崩溃留下损坏存档。"""
-    directory = os.path.dirname(os.path.abspath(path))
-    fd, tmp = tempfile.mkstemp(dir=directory, suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(game.to_dict(), f, ensure_ascii=False, indent=2)
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
-
-
-def load_game(path):
-    with open(path, encoding="utf-8") as f:
-        return Game.from_dict(json.load(f))
+    # 说明：持久化的原子落盘与崩溃恢复由 GameLoop（protocol.py）承担——
+    # 本模块的 to_dict/from_dict 是序列化的唯一事实来源，落盘格式（meta 封装）
+    # 只存在于 GameLoop.save_state/from_dir，避免两套序列化路径。

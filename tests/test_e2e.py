@@ -220,7 +220,7 @@ class TestHTTPServerE2E(unittest.TestCase):
         self.assertIn("black_agent.md", disp2)
 
 
-    def test_pause_resume_restart_api(self):
+    def test_pause_resume_reset_api(self):
         r = http_post(self.PORT, "/api/pause", {})
         self.assertTrue(r["ok"])
         st = http_get(self.PORT, "/api/state")
@@ -233,7 +233,7 @@ class TestHTTPServerE2E(unittest.TestCase):
         st = http_get(self.PORT, "/api/state")
         self.assertEqual(st["status"], "playing")
         # 重新开始：历史清空，回到初始局面
-        r = http_post(self.PORT, "/api/restart", {})
+        r = http_post(self.PORT, "/api/reset", {})
         self.assertTrue(r["ok"])
         st = http_get(self.PORT, "/api/state")
         self.assertEqual(len(st["history"]), 0)

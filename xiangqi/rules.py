@@ -14,9 +14,13 @@
 
 EMPTY = "."
 
-_PIECE_NAMES = {
-    "K": "帅", "A": "仕", "E": "相", "H": "马", "R": "车", "C": "炮", "P": "兵",
-    "k": "将", "a": "士", "e": "象", "h": "马", "r": "车", "c": "炮", "p": "卒",
+# 棋子编码 → 展示名（单一事实来源）：前端 board-config.js 与素材生成均由此派生，
+# 由 tools/gen_assets.py 编译进 web/board-config.js。
+# 注意与 notation.py 的记谱表区分：记谱解析/格式化用简体（帅/将/炮…），
+# 这里用繁体展示名（帥/將/砲…）以匹配观战界面风格——两表用途不同、各司其职。
+PIECE_NAMES = {
+    "K": "帥", "A": "仕", "E": "相", "H": "馬", "R": "車", "C": "炮", "P": "兵",
+    "k": "將", "a": "士", "e": "象", "h": "馬", "r": "車", "c": "砲", "p": "卒",
 }
 
 
@@ -357,25 +361,3 @@ class Board:
 
     def __hash__(self):
         return hash(self.key())
-
-
-def describe_move(board, move):
-    """把一步走法描述成人类可读文本（调试/演示用）。"""
-    r1, c1, r2, c2 = move
-    piece = board.grid[r1][c1]
-    name = _PIECE_NAMES.get(piece, piece)
-    captured = board.grid[r2][c2]
-    act = "吃" if captured != EMPTY else "到"
-    return "%s %c%d%s%c%d" % (name, "abcdefghi"[c1], r1 + 1, act,
-                              "abcdefghi"[c2], r2 + 1)
-
-
-if __name__ == "__main__":
-    b = Board()
-    print("== 初始局面 ==")
-    print(b)
-    print("\n红方合法着法数: %d" % len(b.legal_moves("r")))
-    print("黑方合法着法数: %d" % len(b.legal_moves("b")))
-    print("\n示例（红方前 10 个合法着法）：")
-    for m in b.legal_moves("r")[:10]:
-        print("  " + describe_move(b, m))

@@ -6,14 +6,10 @@
 坐标约定同 test_rules：B() 第 n 行 = 0-index 行 (9-n)。
 """
 
-import json
-import os
-import tempfile
 import unittest
 
 from xiangqi.game import (
-    Game, InvalidMove, save_game, load_game,
-    WIN_REASON, DRAW_REASON,
+    Game, InvalidMove, WIN_REASON, DRAW_REASON,
 )
 from xiangqi.rules import Board
 
@@ -286,28 +282,15 @@ class TestPersistence(unittest.TestCase):
         self.assertEqual(g.result, g2.result)
         self.assertEqual(g.reason, g2.reason)
 
-    def test_save_load_and_resume(self):
+    def test_from_dict_resume(self):
+        # 生产序列化路径：Game.to_dict/from_dict（落盘封装由 GameLoop 负责，见 test_protocol）
         g = self._mid_game()
-        with tempfile.TemporaryDirectory() as td:
-            path = os.path.join(td, "state.json")
-            save_game(g, path)
-            self.assertTrue(os.path.exists(path))
-            g2 = load_game(path)
+        g2 = Game.from_dict(g.to_dict())
         self.assertEqual(g2.board, g.board)
         m = (1, 7, 1, 8)  # 黑车回原位
         g.apply(m)
         g2.apply(m)
         self.assertEqual(g.to_dict(), g2.to_dict())
-
-    def test_save_atomic_creates_clean_file(self):
-        g = self._mid_game()
-        with tempfile.TemporaryDirectory() as td:
-            path = os.path.join(td, "state.json")
-            save_game(g, path)
-            with open(path, encoding="utf-8") as f:
-                data = json.load(f)
-        self.assertEqual(data["turn"], "b")
-        self.assertEqual(data["status"], "playing")
 
 
 class TestResultText(unittest.TestCase):

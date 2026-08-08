@@ -8,9 +8,10 @@
 
 API：
     GET  /api/state                  对局全量状态（网页轮询）
-    GET  /api/file/{red,black}.md    下载某方提示词
+    GET  /api/agent/{red,black}.md   下载参赛提示词（附件名 red/black_agent.md）
     POST /api/move   {text, force?}  提交走法（force 用于暂停后人工强制走子）
     POST /api/reset  {swap?}         开新局（swap=交换先后手）
+    POST /api/pause / POST /api/resume
     POST /api/adjudicate {result}    人工判终（r/b/draw）
 """
 
@@ -132,23 +133,6 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(content.encode("utf-8"))))
             self.end_headers()
             return self.wfile.write(content.encode("utf-8"))
-        if path.startswith("/api/file/"):
-            name = path.rsplit("/", 1)[-1]
-            if name not in ("red.md", "black.md"):
-                return self._json({"error": "bad file"}, 400)
-            fp = os.path.join(self.arena.loop.game_dir, name)
-            try:
-                with open(fp, encoding="utf-8") as f:
-                    content = f.read()
-            except OSError:
-                content = ""
-            self.send_response(200)
-            self.send_header("Content-Type", "text/markdown; charset=utf-8")
-            self.send_header("Content-Disposition",
-                             'attachment; filename="%s"' % name)
-            self.send_header("Content-Length", str(len(content.encode("utf-8"))))
-            self.end_headers()
-            return self.wfile.write(content.encode("utf-8"))
         if path == "/":
             path = "/index.html"
         fp = os.path.normpath(os.path.join(WEB_DIR, path.lstrip("/")))
@@ -186,9 +170,6 @@ class Handler(BaseHTTPRequestHandler):
                                               force=bool(data.get("force"))))
         if path == "/api/reset":
             self.arena.reset(swap=bool(data.get("swap")))
-            return self._json({"ok": True})
-        if path == "/api/restart":
-            self.arena.reset(swap=False)
             return self._json({"ok": True})
         if path == "/api/pause":
             return self._json({"ok": self.arena.pause()})

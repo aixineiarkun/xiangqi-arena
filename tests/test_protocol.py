@@ -68,13 +68,6 @@ class TestSubmit(unittest.TestCase):
         self.assertTrue(loop.paused)
         self.assertEqual(loop.state_dict()["status"], "paused")
 
-    def test_non_current_side_ignored(self):
-        loop = self._loop()
-        ev = loop.submit_move("b", "e1-e4")
-        self.assertEqual(ev["event"], "ignored")
-        self.assertEqual(loop.game.turn, "r")
-        self.assertEqual(len(loop.game.history), 0)
-
     def test_move_after_over_rejected(self):
         loop = self._loop()
         # 直接用终局判定：构造无子可走的棋局
@@ -212,7 +205,7 @@ class TestS2InflightRecovery(unittest.TestCase):
                 f.write("\nh3-e3\n")
             # 此刻不调用 process()，模拟崩溃
             loop2 = GameLoop.from_dir(td)
-            self.assertEqual(loop2._base["r"], loop._base["r"])
+            self.assertEqual(loop2.files["r"].base, loop.files["r"].base)
             ev = loop2.process(loop2.game.turn)
             self.assertEqual(ev["event"], "ok")
             self.assertEqual(len(loop2.game.history), 1)

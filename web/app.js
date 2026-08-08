@@ -12,98 +12,17 @@ window.addEventListener("unhandledrejection", (e) => {
   if (el) el.textContent = "Promise拒绝: " + ((e.reason && e.reason.message) || e.reason);
 });
 
-const CELL = 62, PAD = 40;
-const COLS = 9, ROWS = 10;
-const BW = PAD * 2 + (COLS - 1) * CELL;
-const BH = PAD * 2 + (ROWS - 1) * CELL;
-
-const NAMES = {
-  K: "帥", A: "仕", E: "相", H: "馬", R: "車", C: "炮", P: "兵",
-  k: "將", a: "士", e: "象", h: "馬", r: "車", c: "砲", p: "卒",
-};
+// 布局常量与棋子展示名来自 board-config.js（由 tools/gen_assets.py 从
+// xiangqi/rules.PIECE_NAMES 单一来源编译生成）——请勿在本文件硬编码。
+const { CELL, PAD, COLS, ROWS, BW, BH, NAMES } = window.BOARD_CONFIG;
 
 const boardEl = document.getElementById("board");
 let prevGrid = null;
 let pieces = new Map();   // "r,c" -> DOM element
 let hlEls = [];
 let toastSeq = 0;         // 已处理的吃子提示序号
+let renderedHistory = 0;  // 已渲染到第几手（棋谱增量 append 用）
 let lastState = null;     // 最近一次状态（供控制按钮判断）
-
-/* ---------------- 棋盘底图（SVG） ---------------- */
-function buildGridSVG() {
-  const ns = "http://www.w3.org/2000/svg";
-  const svg = document.createElementNS(ns, "svg");
-  svg.setAttribute("class", "grid");
-  svg.setAttribute("width", BW);
-  svg.setAttribute("height", BH);
-  svg.setAttribute("viewBox", `0 0 ${BW} ${BH}`);
-
-  const stroke = "#5b3a1a";
-  const lw = 1.6;
-
-  const line = (x1, y1, x2, y2, w = lw) => {
-    const el = document.createElementNS(ns, "line");
-    el.setAttribute("x1", x1); el.setAttribute("y1", y1);
-    el.setAttribute("x2", x2); el.setAttribute("y2", y2);
-    el.setAttribute("stroke", stroke); el.setAttribute("stroke-width", w);
-    svg.appendChild(el);
-  };
-  const X = (c) => PAD + c * CELL;
-  const Y = (r) => PAD + r * CELL;   // r = 显示行-1，红底线 r=0 在下
-
-  // 横线（10 条）
-  for (let r = 0; r < ROWS; r++) {
-    line(X(0), Y(r), X(COLS - 1), Y(r));
-  }
-  // 竖线（两侧连续，中部河界断开）
-  for (let c = 0; c < COLS; c++) {
-    if (c === 0 || c === COLS - 1) {
-      line(X(c), Y(0), X(c), Y(ROWS - 1));
-    } else {
-      line(X(c), Y(0), X(c), Y(4));          // 上半（黑方）
-      line(X(c), Y(5), X(c), Y(ROWS - 1));   // 下半（红方）
-    }
-  }
-  // 九宫斜线
-  const palace = (topRow) => {
-    line(X(3), Y(topRow), X(5), Y(topRow + 2), 1.2);
-    line(X(5), Y(topRow), X(3), Y(topRow + 2), 1.2);
-  };
-  palace(0);   // 红方九宫（r 0-2）
-  palace(7);   // 黑方九宫（r 7-9）
-
-  // 兵/炮位置点
-  const dot = (cx, cy) => {
-    const el = document.createElementNS(ns, "circle");
-    el.setAttribute("cx", cx); el.setAttribute("cy", cy);
-    el.setAttribute("r", 3.2); el.setAttribute("fill", stroke);
-    svg.appendChild(el);
-  };
-  [3, 6].forEach((r) => { dot(X(1), Y(r)); dot(X(7), Y(r)); });
-  [4, 5].forEach((r) => {
-    for (const c of [0, 2, 4, 6, 8]) dot(X(c), Y(r));
-  });
-
-  // 楚河漢界
-  const text = (x, t, anchor = "middle") => {
-    const el = document.createElementNS(ns, "text");
-    el.setAttribute("x", x); el.setAttribute("y", Y(4.5));
-    el.setAttribute("text-anchor", anchor);
-    el.setAttribute("dominant-baseline", "central");
-    el.setAttribute("font-size", "20");
-    el.setAttribute("fill", "#4a2f14");
-    el.setAttribute("stroke", "#a8793c");
-    el.setAttribute("stroke-width", "0.6");
-    el.setAttribute("paint-order", "stroke");
-    el.setAttribute("letter-spacing", "8");
-    el.textContent = t;
-    svg.appendChild(el);
-  };
-  text(X(1.6), "楚　河", "end");
-  text(X(7.4), "漢　界", "start");
-
-  return svg;
-}
 
 /* ---------------- 棋子 ---------------- */
 function pieceSVG(p) {
@@ -156,12 +75,14 @@ function ensureBoardImg() {
   }
 }
 
-function renderBoard(grid, noAnim) {
+function renderBoard(grid, rebuild) {
   ensureBoardImg();
-  if (noAnim) { pieces.forEach((el) => el.classList.add("no-anim")); }
+  if (rebuild) prevGrid = null;  // 新局：走全量构建，避免残局→开局棋子"飞越"动画
+  const fresh = [];  // 本次新建的棋子元素（稍后移除 no-anim，恢复后续移动动画）
 
   if (prevGrid) {
-    const { moves, captures } = diffGrids(prevGrid, grid);
+    // diff 逻辑在 web/board_diff.js（纯函数，node 单测覆盖）
+    const { moves, captures, added } = diffBoard(prevGrid, grid);
     for (const cap of captures) {
       const el = pieces.get(cap.r + "," + cap.c);
       if (el) { el.remove(); pieces.delete(cap.r + "," + cap.c); }
@@ -174,19 +95,15 @@ function renderBoard(grid, noAnim) {
       pieces.delete(mv.from.r + "," + mv.from.c);
       pieces.set(mv.to.r + "," + mv.to.c, el);
     }
-    // 未被移动匹配的"新增"格：理论上不存在，防御性补建
-    for (let r = 0; r < ROWS; r++) {
-      for (let c = 0; c < COLS; c++) {
-        const p = grid[r][c];
-        if (p !== "." && !pieces.has(r + "," + c)) {
-          const el = pieceEl(p);
-          const [x, y] = px(r, c);
-          el.style.transform = `translate(${x}px, ${y}px)`;
-          el.classList.add("no-anim");
-          boardEl.appendChild(el);
-          pieces.set(r + "," + c, el);
-        }
-      }
+    // 新增棋子（reset 后子力变多等）：显式创建，替代旧的"防御性补建"全盘扫描
+    for (const ad of added) {
+      const el = pieceEl(ad.p);
+      const [x, y] = px(ad.r, ad.c);
+      el.style.transform = `translate(${x}px, ${y}px)`;
+      el.classList.add("no-anim");
+      boardEl.appendChild(el);
+      pieces.set(ad.r + "," + ad.c, el);
+      fresh.push(el);
     }
   } else {
     boardEl.querySelectorAll(".piece").forEach((e) => e.remove());
@@ -201,31 +118,16 @@ function renderBoard(grid, noAnim) {
         el.classList.add("no-anim");
         boardEl.appendChild(el);
         pieces.set(r + "," + c, el);
+        fresh.push(el);
       }
     }
   }
-  if (noAnim) setTimeout(() => pieces.forEach((el) => el.classList.remove("no-anim")), 50);
+  // 新建棋子先以 no-anim 静默定位（防闪现），下一帧前移除，使后续移动恢复平滑动画。
+  // （修复：原实现用 noAnim 参数触发清理，但调用方从不传 true → 动画从未生效）
+  if (fresh.length) {
+    setTimeout(() => fresh.forEach((el) => el.classList.remove("no-anim")), 60);
+  }
   prevGrid = grid;
-}
-
-function diffGrids(a, b) {
-  const removed = [], added = [];
-  for (let r = 0; r < ROWS; r++) {
-    for (let c = 0; c < COLS; c++) {
-      const pa = a[r][c], pb = b[r][c];
-      if (pa === pb) continue;
-      if (pa !== ".") removed.push({ r, c, p: pa });
-      if (pb !== ".") added.push({ r, c, p: pb });
-    }
-  }
-  const used = new Set();
-  const moves = [];
-  for (const ad of added) {
-    const idx = removed.findIndex((rm, i) => !used.has(i) && rm.p === ad.p);
-    if (idx >= 0) { used.add(idx); moves.push({ from: removed[idx], to: ad }); }
-  }
-  const captures = removed.filter((_, i) => !used.has(i));
-  return { moves, captures };
 }
 
 function highlightMove(state) {
@@ -253,6 +155,27 @@ function setPill(id, text, cls) {
   el.className = "pill" + (cls ? " " + cls : "");
 }
 
+/* 棋谱增量渲染：只 append 新增的手数（历史缩短 = 新局 → 全量重建），
+ * 避免每轮轮询对全部 N 手 innerHTML 重建；仅贴近底部时自动跟随滚动。 */
+function renderHistory(st) {
+  const histEl = document.getElementById("history");
+  const nearBottom = histEl.scrollHeight - histEl.scrollTop - histEl.clientHeight < 40;
+  if (st.history.length < renderedHistory) {
+    histEl.innerHTML = "";
+    renderedHistory = 0;
+  }
+  for (let i = renderedHistory; i < st.history.length; i++) {
+    const h = st.history[i];
+    const li = document.createElement("li");
+    li.innerHTML = `<span class="no">${i + 1}.</span>
+      <span class="zh">${h.side === "r" ? "红" : "黑"} ${h.zh}</span>
+      <span class="coord">${h.coord}</span>`;
+    histEl.appendChild(li);
+  }
+  renderedHistory = st.history.length;
+  if (nearBottom) histEl.scrollTop = histEl.scrollHeight;
+}
+
 function renderState(st) {
   // 状态徽章
   if (st.status === "over") {
@@ -273,8 +196,8 @@ function renderState(st) {
   document.getElementById("clock").textContent =
     "自然限着时钟 " + st.halfmove_clock + "/120";
 
-  // 棋盘
-  renderBoard(st.board);
+  // 棋盘（新局检测：历史缩短 → 全量重建）
+  renderBoard(st.board, st.history.length < renderedHistory);
 
   // 最近一步高亮（仅走子后刷新，避免闪烁）
   highlightMove(st);
@@ -294,7 +217,7 @@ function renderState(st) {
       el.textContent = rc > 0 ? `轮到该方 · 重试 ${rc} 次后待走` : "轮到该方 · 等待走法…";
       el.className = "ai-status turn";
     } else if (!st.history.length) {
-      el.textContent = "等待开局";
+      el.textContent = "等待对方走棋";  // 开局首着前，非轮次方
       el.className = "ai-status";
     } else {
       const last = st.history[st.history.length - 1];
@@ -325,18 +248,8 @@ function renderState(st) {
     showCaptureToast(lastMove);
   }
 
-  // 棋谱（增量渲染 + 仅贴近底部时自动跟随滚动）
-  const histEl = document.getElementById("history");
-  const nearHistBottom = histEl.scrollHeight - histEl.scrollTop - histEl.clientHeight < 40;
-  histEl.innerHTML = "";
-  st.history.forEach((h, i) => {
-    const li = document.createElement("li");
-    li.innerHTML = `<span class="no">${i + 1}.</span>
-      <span class="zh">${h.side === "r" ? "红" : "黑"} ${h.zh}</span>
-      <span class="coord">${h.coord}</span>`;
-    histEl.appendChild(li);
-  });
-  if (nearHistBottom) histEl.scrollTop = histEl.scrollHeight;
+  // 棋谱（增量 append + 仅贴近底部时自动跟随滚动；新局时全量重建）
+  renderHistory(st);
 
   // 日志（用单调递增 log_seq 判断新日志，避免 200 条后冻结；仅贴近底部时跟随）
   const logsEl = document.getElementById("logs");
@@ -467,17 +380,18 @@ async function togglePause() {
   }
 }
 
-async function restartGame() {
-  await post("/api/restart", {});
-  msg("已重新开始对局", "ok");
-}
-
 function togglePrompt(side) {
   const box = document.querySelector("#side-" + side + " .prompt-box");
   if (!box) return;
   box.classList.toggle("collapsed");
   const btn = box.querySelector(".collapse-btn");
   if (btn) btn.textContent = box.classList.contains("collapsed") ? "▸" : "▾";
+}
+
+async function restartGame() {
+  // 复用 /api/reset 单端点（不再有独立的 /api/restart）
+  await post("/api/reset", {});
+  msg("已重新开始对局", "ok");
 }
 
 async function adjudicate(result) {

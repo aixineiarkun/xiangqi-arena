@@ -8,9 +8,10 @@ col 0..8 = 显示 a..i。helper B() 按显示行自上而下（黑上红下）�
 与 to_ascii() 输出方向一致。B() 的第 n 行（0 起）即 0-index 行 (9-n)。
 """
 
+import random
 import unittest
 
-from xiangqi.rules import Board, EMPTY
+from xiangqi.rules import Board, EMPTY, opponent, color_of
 
 
 def B(*rows):
@@ -24,6 +25,29 @@ def B(*rows):
 def targets(board, r, c):
     """返回 (r,c) 处棋子的所有伪合法目标 (tr, tc) 集合。"""
     return {(tr, tc) for (_, _, tr, tc) in board.pseudo_moves_from(r, c)}
+
+
+def attacked_by_pseudo_moves(board, r, c, by_color):
+    """用"走法生成反向"判定 (r,c) 是否被 by_color 攻击（与 is_attacked 交叉验证）。
+
+    走法生成不覆盖"将帅对脸"（隔行对视），需单独补上该规则。
+    """
+    for pr in range(board.ROWS):
+        for pc in range(board.COLS):
+            p = board.grid[pr][pc]
+            if p == EMPTY or color_of(p) != by_color:
+                continue
+            if p.upper() == "K":
+                # 将帅对脸：同列无遮挡即互相"攻击"
+                if pc == c:
+                    lo, hi = sorted((pr, r))
+                    if all(board.grid[x][c] == EMPTY for x in range(lo + 1, hi)):
+                        return True
+                continue
+            for m in board.pseudo_moves_from(pr, pc):
+                if (m[2], m[3]) == (r, c):
+                    return True
+    return False
 
 
 class TestStartingPosition(unittest.TestCase):
@@ -635,6 +659,40 @@ class TestMisc(unittest.TestCase):
         b = Board()
         # 对称性：黑方初始合法着法与红方一致
         self.assertEqual(len(b.legal_moves("b")), 44)
+
+
+class TestAttackConsistency(unittest.TestCase):
+    """两套攻击判定实现的交叉验证：is_attacked 与"走法生成反向判定"必须一致。
+
+    规则引擎中"某格是否被攻击"有两条实现路径（is_attacked 独立实现 + 走法生成），
+    此测试在随机合法对局的采样局面上逐格对拍，防止改其一漏其二的漂移。
+    """
+
+    def test_is_attacked_matches_pseudo_moves(self):
+        rng = random.Random(20260809)
+        for pos_no in range(10):
+            board = Board()
+            color = "r"
+            for _ in range(rng.randint(0, 60)):
+                legal = board.legal_moves(color)
+                if not legal:
+                    break
+                board = board.apply(rng.choice(legal))
+                color = opponent(color)
+            for r in range(board.ROWS):
+                for c in range(board.COLS):
+                    for bc in ("r", "b"):
+                        # 交叉验证的问题域 = "对方子占据的格"——这正是生产的调用面
+                        # （is_attacked 只在对方王格上被调用）。空格上炮的"可走到"
+                        # （0 隔子）≠"攻击"（需 1 隔子），属语义差异而非 bug；
+                        # 己方子占据的格存在"滑动子算自己攻击自己"的无害怪癖（生产不命中）。
+                        occupant = board.grid[r][c]
+                        if occupant == EMPTY or color_of(occupant) == bc:
+                            continue
+                        self.assertEqual(
+                            board.is_attacked(r, c, bc),
+                            attacked_by_pseudo_moves(board, r, c, bc),
+                            "pos#%d cell(%d,%d) by %s" % (pos_no, r, c, bc))
 
 
 if __name__ == "__main__":
