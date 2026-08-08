@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 638">
+  <defs>
+    <linearGradient id="wood" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#d6a862"/>
+      <stop offset="45%" stop-color="#b8843f"/>
+      <stop offset="100%" stop-color="#8a5f2e"/>
+    </linearGradient>
+    <filter id="grain">
+      <feTurbulence type="fractalNoise" baseFrequency="0.012 0.09"
+                    numOctaves="3" seed="7" result="n"/>
+      <feColorMatrix in="n" type="matrix"
+        values="0 0 0 0 0.42   0 0 0 0 0.26   0 0 0 0 0.10   0 0 0 0.18 0"/>
+    </filter>
+    <filter id="soften"><feGaussianBlur stdDeviation="0.6"/></filter>
+  </defs>
+  <rect x="0" y="0" width="576" height="638" rx="8" fill="url(#wood)"/>
+  <rect x="0" y="0" width="576" height="638" rx="8" filter="url(#grain)" opacity="0.55"/>
+  <rect x="14" y="14" width="548" height="610" rx="4"
+        fill="none" stroke="#5b3a1a" stroke-width="2.6"/>
+<line x1="40" y1="40" x2="536" y2="40" stroke="#5b3a1a" stroke-width="1.6" opacity="0.9"/>
+<line x1="40" y1="102" x2="536" y2="102" stroke="#5b3a1a" stroke-width="1.6" opacity="0.9"/>
+<line x1="40" y1="164" x2="536" y2="164" stroke="#5b3a1a" stroke-width="1.6" opacity="0.9"/>
+<line x1="40" y1="226" x2="536" y2="226" stroke="#5b3a1a" stroke-width="1.6" opacity="0.9"/>
+<line x1="40" y1="288" x2="536" y2="288" stroke="#5b3a1a" stroke-width="1.6" opacity="0.9"/>
+<line x1="40" y1="350" x2="536" y2="350" stroke="#5b3a1a" stroke-width="1.6" opacity="0.9"/>
+<line x1="40" y1="412" x2="536" y2="412" stroke="#5b3a1a" stroke-width="1.6" opacity="0.9"/>
+<line x1="40" y1="474" x2="536" y2="474" stroke="#5b3a1a" stroke-width="1.6" opacity="0.9"/>
+<line x1="40" y1="536" x2="536" y2="536" stroke="#5b3a1a" stroke-width="1.6" opacity="0.9"/>
+<line x1="40" y1="598" x2="536" y2="598" stroke="#5b3a1a" stroke-width="1.6" opacity="0.9"/>
+<line x1="40" y1="40" x2="40" y2="598" stroke="#5b3a1a" stroke-width="1.6" opacity="0.9"/>
+<line x1="102" y1="40" x2="102" y2="288" stroke="#5b3a1a" stroke-width="1.6" opacity="0.9"/>
+<line x1="102" y1="350" x2="102" y2="598" stroke="#5b3a1a" stroke-width="1.6" opacity="0.9"/>
+<line x1="164" y1="40" x2="164" y2="288" stroke="#5b3a1a" stroke-width="1.6" opacity="0.9"/>
+<line x1="164" y1="350" x2="164" y2="598" stroke="#5b3a1a" stroke-width="1.6" opacity="0.9"/>
+<line x1="226" y1="40" x2="226" y2="288" stroke="#5b3a1a" stroke-width="1.6" opacity="0.9"/>
+<line x1="226" y1="350" x2="226" y2="598" stroke="#5b3a1a" stroke-width="1.6" opacity="0.9"/>
+<line x1="288" y1="40" x2="288" y2="288" stroke="#5b3a1a" stroke-width="1.6" opacity="0.9"/>
+<line x1="288" y1="350" x2="288" y2="598" stroke="#5b3a1a" stroke-width="1.6" opacity="0.9"/>
+<line x1="350" y1="40" x2="350" y2="288" stroke="#5b3a1a" stroke-width="1.6" opacity="0.9"/>
+<line x1="350" y1="350" x2="350" y2="598" stroke="#5b3a1a" stroke-width="1.6" opacity="0.9"/>
+<line x1="412" y1="40" x2="412" y2="288" stroke="#5b3a1a" stroke-width="1.6" opacity="0.9"/>
+<line x1="412" y1="350" x2="412" y2="598" stroke="#5b3a1a" stroke-width="1.6" opacity="0.9"/>
+<line x1="474" y1="40" x2="474" y2="288" stroke="#5b3a1a" stroke-width="1.6" opacity="0.9"/>
+<line x1="474" y1="350" x2="474" y2="598" stroke="#5b3a1a" stroke-width="1.6" opacity="0.9"/>
+<line x1="536" y1="40" x2="536" y2="598" stroke="#5b3a1a" stroke-width="1.6" opacity="0.9"/>
+<line x1="226" y1="40" x2="350" y2="164" stroke="#5b3a1a" stroke-width="1.2" opacity="0.9"/>
+<line x1="350" y1="40" x2="226" y2="164" stroke="#5b3a1a" stroke-width="1.2" opacity="0.9"/>
+<line x1="226" y1="474" x2="350" y2="598" stroke="#5b3a1a" stroke-width="1.2" opacity="0.9"/>
+<line x1="350" y1="474" x2="226" y2="598" stroke="#5b3a1a" stroke-width="1.2" opacity="0.9"/>
+<circle cx="102" cy="226" r="3.4" fill="#5b3a1a"/>
+<circle cx="474" cy="226" r="3.4" fill="#5b3a1a"/>
+<circle cx="102" cy="412" r="3.4" fill="#5b3a1a"/>
+<circle cx="474" cy="412" r="3.4" fill="#5b3a1a"/>
+<circle cx="40" cy="288" r="3.4" fill="#5b3a1a"/>
+<circle cx="164" cy="288" r="3.4" fill="#5b3a1a"/>
+<circle cx="288" cy="288" r="3.4" fill="#5b3a1a"/>
+<circle cx="412" cy="288" r="3.4" fill="#5b3a1a"/>
+<circle cx="536" cy="288" r="3.4" fill="#5b3a1a"/>
+<circle cx="40" cy="350" r="3.4" fill="#5b3a1a"/>
+<circle cx="164" cy="350" r="3.4" fill="#5b3a1a"/>
+<circle cx="288" cy="350" r="3.4" fill="#5b3a1a"/>
+<circle cx="412" cy="350" r="3.4" fill="#5b3a1a"/>
+<circle cx="536" cy="350" r="3.4" fill="#5b3a1a"/>
+<text x="145.39999999999998" y="319.0" text-anchor="end" dominant-baseline="central" font-size="21" fill="#4a2f14" stroke="#a8793c" stroke-width="0.6" paint-order="stroke" letter-spacing="8" font-family="KaiTi, STKaiti, serif">楚　河</text>
+<text x="492.59999999999997" y="319.0" text-anchor="start" dominant-baseline="central" font-size="21" fill="#4a2f14" stroke="#a8793c" stroke-width="0.6" paint-order="stroke" letter-spacing="8" font-family="KaiTi, STKaiti, serif">漢　界</text>
+</svg>

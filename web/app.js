@@ -129,19 +129,33 @@ function pieceSVG(p) {
 function pieceEl(p) {
   const d = document.createElement("div");
   d.className = "piece";
-  d.innerHTML = pieceSVG(p);
+  const img = document.createElement("img");
+  // 素材文件名：颜色前缀(r/b) + 大写棋子码；Windows 文件名大小写不敏感
+  img.src = `/assets/pieces/${p === p.toUpperCase() ? "r" : "b"}${p.toUpperCase()}.svg`;
+  img.alt = NAMES[p] || p;
+  img.width = 54;
+  img.height = 54;
+  // 兜底：素材加载失败时回退到内联 SVG
+  img.onerror = () => { d.innerHTML = pieceSVG(p); };
+  d.appendChild(img);
   return d;
 }
 
 function px(r, c) { return [PAD + c * CELL, PAD + (9 - r) * CELL]; }
 
 /* ---------------- 渲染棋盘（差分+动画） ---------------- */
-function ensureGridSVG() {
-  if (!boardEl.querySelector("svg.grid")) boardEl.appendChild(buildGridSVG());
+function ensureBoardImg() {
+  if (!boardEl.querySelector("img.board-img")) {
+    const img = document.createElement("img");
+    img.className = "board-img";
+    img.src = "/assets/board.svg";
+    img.alt = "棋盘";
+    boardEl.appendChild(img);
+  }
 }
 
 function renderBoard(grid, noAnim) {
-  ensureGridSVG();
+  ensureBoardImg();
   if (noAnim) { pieces.forEach((el) => el.classList.add("no-anim")); }
 
   if (prevGrid) {

@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <defs>
+    <radialGradient id="gC" cx="35%" cy="28%" r="80%">
+      <stop offset="0%" stop-color="#fff6df"/>
+      <stop offset="100%" stop-color="#e0bd7e"/>
+    </radialGradient>
+    <filter id="sC" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="2.5" stdDeviation="2.5" flood-opacity="0.45"/>
+    </filter>
+  </defs>
+  <g filter="url(#sC)">
+    <circle cx="50" cy="50" r="44" fill="url(#gC)" stroke="#8f1f1a" stroke-width="4.5"/>
+    <circle cx="50" cy="50" r="40" fill="none" stroke="#c9a05f" stroke-width="1.6" opacity=".8"/>
+    <circle cx="50" cy="50" r="33" fill="none" stroke="#8f1f1a" stroke-width="1.1" opacity=".55"/>
+    <rect x="24" y="24" width="52" height="52" rx="8" fill="none"
+          stroke="#8f1f1a" stroke-width="1" opacity=".28"/>
+    <text x="50" y="53" text-anchor="middle" dominant-baseline="central"
+      font-size="46" font-weight="700" fill="#a81f1a"
+      font-family="KaiTi, STKaiti, 'Microsoft YaHei', serif">炮</text>
+  </g>
+</svg>
