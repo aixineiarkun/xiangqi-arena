@@ -6,3 +6,5 @@ server_test.log
 *.tmp
 *tmp*.json
 listing_tmp.html
+*.log
+monitor.log
