@@ -21,12 +21,14 @@
   <aside class="side" id="side-r">
     <h2><span class="dot red"></span>红方</h2>
     <div id="status-r" class="ai-status">等待…</div>
+    <div id="time-r" class="ai-time">⏱ 本手 -- · 累计 --</div>
     <div class="prompt-box">
       <div class="prompt-head">
-        <span>提示词 · 发给红方 AI</span>
+        <span>参赛提示词 · 发给红方 AI（一次性）</span>
         <div class="prompt-actions">
           <button onclick="copyPrompt('r')">📋 复制</button>
-          <a href="/api/file/red.md" download>⬇ 下载</a>
+          <a href="/api/agent/red.md" download>⬇ 下载</a>
+          <a href="/api/file/red.md" target="_blank" title="查看逐手局面 md 原文">◉ 实时局面</a>
         </div>
       </div>
       <pre id="prompt-r"></pre>
@@ -37,6 +39,7 @@
   <section class="center">
     <div id="board-wrap">
       <div id="board"></div>
+      <div id="capture-toast" class="capture-toast hidden"></div>
       <div id="result-banner" class="banner hidden">
         <div id="result-text" class="banner-title"></div>
         <div class="btns">
@@ -68,12 +71,14 @@
   <aside class="side" id="side-b">
     <h2><span class="dot black"></span>黑方</h2>
     <div id="status-b" class="ai-status">等待…</div>
+    <div id="time-b" class="ai-time">⏱ 本手 -- · 累计 --</div>
     <div class="prompt-box">
       <div class="prompt-head">
-        <span>提示词 · 发给黑方 AI</span>
+        <span>参赛提示词 · 发给黑方 AI（一次性）</span>
         <div class="prompt-actions">
           <button onclick="copyPrompt('b')">📋 复制</button>
-          <a href="/api/file/black.md" download>⬇ 下载</a>
+          <a href="/api/agent/black.md" download>⬇ 下载</a>
+          <a href="/api/file/black.md" target="_blank" title="查看逐手局面 md 原文">◉ 实时局面</a>
         </div>
       </div>
       <pre id="prompt-b"></pre>

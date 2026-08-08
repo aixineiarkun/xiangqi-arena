@@ -85,7 +85,8 @@ class Game:
             raise InvalidMove(move, self._illegal_reason(move))
 
         r1, c1, r2, c2 = move
-        captured = self.board.grid[r2][c2] != EMPTY
+        captured_piece = self.board.grid[r2][c2]
+        captured = captured_piece != EMPTY
         moved_piece = self.board.grid[r1][c1]
         nb = self.board.apply(move)
         gave_check = nb.in_check(opponent(self.turn))
@@ -99,6 +100,7 @@ class Game:
             "side": self.turn,
             "piece": moved_piece,
             "captured": captured,
+            "captured_piece": captured_piece if captured else None,
             "check": gave_check,
         })
         self.board = nb

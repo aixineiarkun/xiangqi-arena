@@ -22,6 +22,45 @@ from .notation import parse_move, format_zh, coord_str
 
 # ---------------------------------------------------------------- 提示词
 
+def render_agent_prompt(side, game_dir):
+    """生成发给外部 AI 的「参赛提示词」（红/黑各一段，一次性发给 AI 即可）。
+
+    要点：
+    - 项目自己知道自己在哪：路径用 os.path.abspath(game_dir) 动态写入，
+      项目挪位置重启后自动更新，不存在硬编码路径失效问题；
+    - 不含"让 AI 自行搜索目录"的指令（由项目保证路径正确）；
+    - 教 AI：身份/任务、监视 md → 读盘 → 用 >> 追加走法（绝不重写）、
+      重试处理、终局停止。
+    """
+    color = "红" if side == "r" else "黑"
+    fname = "red.md" if side == "r" else "black.md"
+    example = "h3-e3" if side == "r" else "h10-g8"
+    zh_example = "炮二平五" if side == "r" else "马8进7"
+    half = "下半场" if side == "r" else "上半场"
+    case_hint = ("大写字母 R H E A K C P（车马相仕帅炮兵）"
+                 if side == "r" else "小写字母 r h e a k c p（车马象士将炮卒）")
+    turn_word = "红方走棋" if side == "r" else "黑方走棋"
+    path = os.path.join(os.path.abspath(game_dir), fname)
+
+    return f"""你是中国象棋「{color}方」AI 选手，正在通过文件协议与对手进行正式对局。你的任务：一直参赛，直到对局结束。
+
+【你的文件】{path}
+（服务器把当前局面写在这里；你读完局面后，把走法【追加】到这里）
+
+【怎么走】
+1. 每隔 4~6 秒读取一次该文件（cat），对比内容是否变化。
+2. 只有文件更新且写着「轮到 {turn_word}」（或「你执{color}方」）时才轮到你。
+3. 读棋盘：9 列 a~i（a 在最左），10 行 1~10（第 1 行是红方底线）；你是{color}方，棋子在{half}，用{case_hint}表示。
+   注意：蹩马腿、塞象眼、炮需隔子吃、将帅不能对脸、兵卒过河才能横走；被将军必须应将。
+4. 想一步棋，用【追加】命令写回（只能 >> 追加，绝不能重写整个文件）：
+   echo "走法" >> "{path}"
+   格式二选一：坐标（如 {example}）或中文记谱（如 {zh_example}）。只写一步。
+5. 若文件出现「上一步未被接受 / 请重新走」的提示，重新走一步，直到成功。
+6. 出现「终局 / 胜负 / 和棋」即停止并简短总结。终局之前绝不退出、绝不停止循环。"""
+
+
+# ---------------------------------------------------------------- 提示词
+
 def render_prompt(game, side):
     """渲染给 side 方 AI 的完整提示词（写入 md 的内容）。"""
     color_name = "红" if side == "r" else "黑"
@@ -64,8 +103,14 @@ class GameLoop:
         self.paused = False
         self.pause_reason = None
         self.log_lines = []
-        self.file_map = {"r": "red.md", "b": "black.md"}  # 交换先后手时互换
+        # 颜色绑定文件（红→red.md，黑→black.md），不再互换；
+        # "交换先后手" = 把红/黑参赛提示词对调发给两个 AI（见 reset 说明）
+        self.file_map = {"r": "red.md", "b": "black.md"}
         self._base = {"r": 0, "b": 0}
+        # 计时（秒）：每手开始时刻 / 本手耗时 / 累计耗时
+        self._turn_started = {"r": None, "b": None}
+        self._last_time = {"r": None, "b": None}
+        self._total_time = {"r": 0.0, "b": 0.0}
         os.makedirs(game_dir, exist_ok=True)
         self._init_baseline()  # 已有文件视为已消费，只读新增内容（崩溃恢复关键）
 
@@ -97,14 +142,16 @@ class GameLoop:
         with open(self._path(side), "w", encoding="utf-8") as f:
             f.write(content)
         self._reset_base(side)
+        self._turn_started[side] = time.monotonic()  # 计时起点
         self.log("已把提示词写入 %s（轮到%s）" % (self.file_map[side],
                                               "红" if side == "r" else "黑"))
         return content
 
-    def append_retry(self, side, bad, reason, attempt):
+    def append_retry(self, side, reason, attempt):
+        # 不回显 AI 的原始文本：其中可能残留旧坐标，会遮蔽后续合法走法（S1）
         with open(self._path(side), "a", encoding="utf-8") as f:
-            f.write("\n\n---\n你上一步「%s」%s。请重新走（只回一行走法）。"
-                    "（第 %d/%d 次重试）\n" % (bad.strip()[:40], reason, attempt, self.retry_limit))
+            f.write("\n\n---\n你的上一步未被接受：%s。请重新走一步（只回一行走法）。"
+                    "（第 %d/%d 次重试）\n" % (reason, attempt, self.retry_limit))
         self.log("已向 %s 追加重试提示" % self.file_map[side])
 
     def _reset_base(self, side):
@@ -155,7 +202,15 @@ class GameLoop:
             return self._invalid(side, text, e.reason)
 
         self.retry_counts[side] = 0
+        # 计时：本手耗时 = 写提示词时刻 → 落子时刻
+        started = self._turn_started.get(side)
+        elapsed = (time.monotonic() - started) if started else None
+        if elapsed is not None:
+            self._total_time[side] += elapsed
+            self._last_time[side] = elapsed
         m = self.game.history[-1]
+        if elapsed is not None:
+            m["time"] = round(elapsed, 1)
         zh = format_zh(m["piece"], (m["from"][0], m["from"][1], m["to"][0], m["to"][1]), side)
         self.log("%s 走：%s（%s）" % ("红" if side == "r" else "黑", zh, coord_str(move)))
         self.save_state()
@@ -175,7 +230,7 @@ class GameLoop:
             self.log("暂停：" + self.pause_reason)
             self.save_state()
             return {"event": "paused", "reason": self.pause_reason}
-        self.append_retry(side, text, reason, self.retry_counts[side])
+        self.append_retry(side, reason, self.retry_counts[side])
         self.log("%s 走法无效：%s（第%d次重试）"
                  % ("红" if side == "r" else "黑", reason, self.retry_counts[side]))
         return {"event": "retry", "reason": reason, "attempt": self.retry_counts[side]}
@@ -242,7 +297,16 @@ class GameLoop:
             "pause_reason": self.pause_reason,
             "history": history,
             "logs": self.log_lines[-200:],
-            "prompts": prompts,
+            "log_seq": len(self.log_lines),  # 单调递增，前端据此判断是否有新日志（防200条冻结）
+            "prompts": prompts,              # 逐手局面 md 原文（实时局面）
+            "agent_prompts": {               # 参赛提示词：网页复制/下载的就是它
+                "r": render_agent_prompt("r", self.game_dir),
+                "b": render_agent_prompt("b", self.game_dir),
+            },
+            "times": {
+                "r": {"last": self._last_time["r"], "total": round(self._total_time["r"], 1)},
+                "b": {"last": self._last_time["b"], "total": round(self._total_time["b"], 1)},
+            },
             "halfmove_clock": self.game.halfmove_clock,
         }
 
@@ -253,7 +317,8 @@ class GameLoop:
                 "retry_counts": self.retry_counts,
                 "paused": self.paused,
                 "pause_reason": self.pause_reason,
-                "file_map": self.file_map,
+                "base": dict(self._base),          # S2：文件基线持久化
+                "times": {s: self._total_time[s] for s in ("r", "b")},
             },
         }
         path = os.path.join(self.game_dir, "state.json")
@@ -274,7 +339,19 @@ class GameLoop:
             loop.retry_counts = meta.get("retry_counts", {"r": 0, "b": 0})
             loop.paused = meta.get("paused", False)
             loop.pause_reason = meta.get("pause_reason")
-            loop.file_map = meta.get("file_map", {"r": "red.md", "b": "black.md"})
+            loop._total_time = {s: float(meta.get("times", {}).get(s, 0.0))
+                                for s in ("r", "b")}
+            # S2 修复：恢复文件基线。若当前文件比已消费偏移大 → 存在在途未消费
+            # 走法，基线保持原值，process() 会补读它；若文件被外部重写（更小）→ 回退读全文
+            saved_base = meta.get("base", {})
+            for s in ("r", "b"):
+                try:
+                    cur = os.path.getsize(loop._path(s))
+                except OSError:
+                    cur = 0
+                base = int(saved_base.get(s, 0) or 0)
+                loop._base[s] = base if cur >= base else 0
+            loop._turn_started[loop.game.turn] = time.monotonic()
             return loop
         return cls(game_dir, **kw)
 
@@ -292,7 +369,8 @@ class GameLoop:
         return True
 
     def reset(self, swap=False):
-        """开新局。swap=True 时红黑两方交换 md 文件身份（交换先后手）。"""
+        """开新局。文件始终颜色绑定（红→red.md，黑→black.md），服务器不再互换角色；
+        swap=True 表示"交换先后手"：由你把红/黑参赛提示词对调发给两个 AI 实现。"""
         for s in ("r", "b"):
             p = self._path(s)
             if os.path.exists(p):
@@ -301,11 +379,12 @@ class GameLoop:
         self.retry_counts = {"r": 0, "b": 0}
         self.paused = False
         self.pause_reason = None
+        self._total_time = {"r": 0.0, "b": 0.0}
+        self._last_time = {"r": None, "b": None}
+        self._turn_started = {"r": None, "b": None}
         if swap:
-            self.file_map = {"r": "black.md", "b": "red.md"}
-            self.log("已交换先后手，开启新局（%s 现在收红方提示词）" % self.file_map["r"])
+            self.log("已开启新局（交换先后手：请把红方/黑方参赛提示词对调发给两个 AI）")
         else:
-            self.file_map = {"r": "red.md", "b": "black.md"}
             self.log("已开启新局")
         self._base = {"r": 0, "b": 0}
         self.write_prompt("r")

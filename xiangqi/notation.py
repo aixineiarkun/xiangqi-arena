@@ -135,30 +135,42 @@ def _resolve_zh(board, color, piece, start_col, op, end_num):
 def parse_move(board, color, text):
     """从回复文本中提取一步走法。
 
-    返回 (move, None) 或 (None, reason)。文本可含前后缀（如"我的走法：炮二平五"），
-    取第一个可识别的走法。
+    返回 (move, None) 或 (None, reason)。文本可含前后缀（如"我的走法：炮二平五"）。
+
+    容错关键：扫描**全部**候选走法，取第一个**合法**者——防止重试提示消息里
+    残留的旧坐标遮蔽 AI 后续给出的合法走法（S1 修复）。
     """
-    # 坐标优先（全文本扫描）
+    failures = []
+    # 坐标候选
     for m in _COORD_RE.finditer(text):
         move = (int(m.group(2)) - 1, ord(m.group(1).lower()) - ord("a"),
                 int(m.group(4)) - 1, ord(m.group(3).lower()) - ord("a"))
         ok, reason = _check_legal(board, color, move)
-        return (move, None) if ok else (None, reason)
-    # 中文记谱
+        if ok:
+            return move, None
+        failures.append(reason)
+    # 中文记谱候选
     for m in _ZH_RE.finditer(text):
         piece = _map_piece(color, m.group(1))
-        if piece is None:
-            return None, "棋子名无法识别"
         s = _cn_digit(m.group(2))
         e = _cn_digit(m.group(4))
+        if piece is None:
+            failures.append("棋子名无法识别")
+            continue
         if s is None or e is None:
-            return None, "数字无法识别"
+            failures.append("数字无法识别")
+            continue
         move, reason = _resolve_zh(board, color, piece, _file_to_col(color, s),
                                    m.group(3), e)
         if move is None:
-            return None, reason
+            failures.append(reason)
+            continue
         ok, reason = _check_legal(board, color, move)
-        return (move, None) if ok else (None, reason)
+        if ok:
+            return move, None
+        failures.append(reason)
+    if failures:
+        return None, failures[0]
     return None, "无法从回复中识别出走法（请用坐标或中文记谱）"
 
 

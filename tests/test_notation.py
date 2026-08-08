@@ -64,6 +64,13 @@ class TestParseCoordinate(unittest.TestCase):
         self.assertIsNone(move)
         self.assertIn("不合法", reason)
 
+    def test_first_legal_wins_over_earlier_illegal(self):
+        # S1 回归：重试消息里残留的非法坐标不应遮蔽后续合法走法
+        g = self._game()
+        move, reason = parse_move(g.board, "r", "e1-e4 然后我走 h3-e3")
+        self.assertIsNone(reason, reason)
+        self.assertEqual(move, (2, 7, 2, 4))  # 炮二平五
+
 
 class TestParseZh(unittest.TestCase):
     def test_red_cannon(self):

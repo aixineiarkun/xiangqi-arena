@@ -6,7 +6,7 @@ import tempfile
 import io
 import unittest
 
-from xiangqi.protocol import GameLoop, render_prompt
+from xiangqi.protocol import GameLoop, render_prompt, render_agent_prompt
 from xiangqi.notation import coord_str
 
 
@@ -154,17 +154,21 @@ class TestPersistence(unittest.TestCase):
 
 
 class TestReset(unittest.TestCase):
-    def test_reset_swap_exchanges_files(self):
+    def test_reset_swap_keeps_color_binding(self):
+        # 新语义：文件始终颜色绑定（红→red.md，黑→black.md），服务器不再互换角色；
+        # "交换先后手" = 用户把红/黑参赛提示词对调发给两个 AI
         with tempfile.TemporaryDirectory() as td:
             loop = GameLoop(td)
             loop.write_prompt("r")
             loop.reset(swap=True)
-            self.assertEqual(loop.file_map["r"], "black.md")
-            self.assertEqual(loop.file_map["b"], "red.md")
-            # 红方提示词现在写在 black.md
+            self.assertEqual(loop.file_map["r"], "red.md")
+            self.assertEqual(loop.file_map["b"], "black.md")
+            # 红方提示词仍在 red.md
             self.assertIn("执红方", io.open(loop._path("r"), encoding="utf-8").read())
             self.assertEqual(loop.game.turn, "r")
             self.assertEqual(len(loop.game.history), 0)
+            # 日志提示交换参赛提示词
+            self.assertTrue(any("交换先后手" in l for l in loop.log_lines))
 
     def test_reset_same_sides(self):
         with tempfile.TemporaryDirectory() as td:
@@ -173,6 +177,103 @@ class TestReset(unittest.TestCase):
             loop.reset(swap=False)
             self.assertEqual(loop.file_map["r"], "red.md")
             self.assertEqual(len(loop.game.history), 0)
+
+
+class TestS1RetryShadow(unittest.TestCase):
+    def test_illegal_then_legal_recovers_through_file(self):
+        # S1 回归：AI 先追加非法坐标 → 重试消息不再回显旧坐标 → 后续合法走法可被接受
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        loop = GameLoop(td.name)
+        loop.write_prompt("r")
+        with open(loop._path("r"), "a", encoding="utf-8") as f:
+            f.write("\ne1-e4\n")
+        ev = loop.process("r")
+        self.assertEqual(ev["event"], "retry")
+        content = io.open(loop._path("r"), encoding="utf-8").read()
+        # 不回显坏坐标：重试消息段落不得包含 e1-e4（AI 原始追加仍在文件里，属正常）
+        retry_section = content.split("你的上一步未被接受", 1)[-1]
+        self.assertNotIn("e1-e4", retry_section)
+        with open(loop._path("r"), "a", encoding="utf-8") as f:
+            f.write("\nh3-e3\n")
+        ev2 = loop.process("r")
+        self.assertEqual(ev2["event"], "ok")
+        self.assertEqual(len(loop.game.history), 1)
+
+
+class TestS2InflightRecovery(unittest.TestCase):
+    def test_crash_in_flight_move_is_read_after_restart(self):
+        # S2：AI 已追加、服务器未消费时"崩溃"→ 重启后应补读该走法
+        with tempfile.TemporaryDirectory() as td:
+            loop = GameLoop(td)
+            loop.write_prompt("r")
+            loop.save_state()  # 正常流程每步落子后都会保存（含文件基线）
+            with open(loop._path("r"), "a", encoding="utf-8") as f:
+                f.write("\nh3-e3\n")
+            # 此刻不调用 process()，模拟崩溃
+            loop2 = GameLoop.from_dir(td)
+            self.assertEqual(loop2._base["r"], loop._base["r"])
+            ev = loop2.process(loop2.game.turn)
+            self.assertEqual(ev["event"], "ok")
+            self.assertEqual(len(loop2.game.history), 1)
+
+
+class TestAgentPrompt(unittest.TestCase):
+    def test_red_agent_prompt_fields(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = render_agent_prompt("r", td)
+            self.assertIn("红方", p)
+            self.assertIn(os.path.join(os.path.abspath(td), "red.md"), p)
+            self.assertIn("h3-e3", p)
+            self.assertIn(">> 追加", p)
+            # 不让 AI 自己找目录
+            for kw in ("自行", "查找", "搜索", "定位"):
+                self.assertNotIn(kw, p)
+
+    def test_black_agent_prompt_fields(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = render_agent_prompt("b", td)
+            self.assertIn("黑方", p)
+            self.assertIn(os.path.join(os.path.abspath(td), "black.md"), p)
+            self.assertIn("h10-g8", p)
+            self.assertIn("小写字母", p)
+
+    def test_path_is_dynamic(self):
+        # 换临时目录 → 路径跟着变（项目挪位置重启后不炸）
+        with tempfile.TemporaryDirectory() as td1, tempfile.TemporaryDirectory() as td2:
+            p1 = render_agent_prompt("r", td1)
+            p2 = render_agent_prompt("r", td2)
+            self.assertIn(os.path.abspath(td1), p1)
+            self.assertIn(os.path.abspath(td2), p2)
+            self.assertNotIn(os.path.abspath(td1), p2)
+
+
+class TestStateExtras(unittest.TestCase):
+    def test_state_dict_has_agent_prompts_times_log_seq(self):
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        loop = GameLoop(td.name)
+        loop.write_prompt("r")
+        st = loop.state_dict()
+        self.assertIn("红方", st["agent_prompts"]["r"])
+        self.assertIn("黑方", st["agent_prompts"]["b"])
+        self.assertIn("times", st)
+        self.assertIn("log_seq", st)
+        self.assertGreaterEqual(st["log_seq"], 1)
+        loop.submit_move("r", "h3-e3")
+        st2 = loop.state_dict()
+        self.assertIsNotNone(st2["history"][-1].get("time"))
+        self.assertGreaterEqual(st2["times"]["r"]["total"], 0)
+
+    def test_times_persist_across_restart(self):
+        with tempfile.TemporaryDirectory() as td:
+            loop = GameLoop(td)
+            loop.write_prompt("r")
+            loop.submit_move("r", "h3-e3")
+            loop._total_time["r"] = 12.5
+            loop.save_state()
+            loop2 = GameLoop.from_dir(td)
+            self.assertAlmostEqual(loop2._total_time["r"], 12.5)
 
 
 if __name__ == "__main__":

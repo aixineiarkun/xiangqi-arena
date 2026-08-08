@@ -24,7 +24,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from xiangqi.protocol import GameLoop  # noqa: E402
+from xiangqi.protocol import GameLoop, render_agent_prompt  # noqa: E402
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 WEB_DIR = os.path.join(ROOT, "web")
@@ -109,6 +109,21 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?")[0]
         if path == "/api/state":
             return self._json(self.arena.state())
+        if path.startswith("/api/agent/"):
+            # 参赛提示词下载（附件名与真正的 red.md/black.md 严格区分）
+            name = path.rsplit("/", 1)[-1]
+            side = {"red.md": "r", "black.md": "b"}.get(name)
+            if side is None:
+                return self._json({"error": "bad file"}, 400)
+            content = render_agent_prompt(side, self.arena.loop.game_dir)
+            fname = "red_agent.md" if side == "r" else "black_agent.md"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/markdown; charset=utf-8")
+            self.send_header("Content-Disposition",
+                             'attachment; filename="%s"' % fname)
+            self.send_header("Content-Length", str(len(content.encode("utf-8"))))
+            self.end_headers()
+            return self.wfile.write(content.encode("utf-8"))
         if path.startswith("/api/file/"):
             name = path.rsplit("/", 1)[-1]
             if name not in ("red.md", "black.md"):

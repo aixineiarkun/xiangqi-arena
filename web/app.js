@@ -18,7 +18,7 @@ const BW = PAD * 2 + (COLS - 1) * CELL;
 const BH = PAD * 2 + (ROWS - 1) * CELL;
 
 const NAMES = {
-  K: "帥", A: "仕", E: "相", H: "馬", R: "車", C: "砲", P: "兵",
+  K: "帥", A: "仕", E: "相", H: "馬", R: "車", C: "炮", P: "兵",
   k: "將", a: "士", e: "象", h: "馬", r: "車", c: "砲", p: "卒",
 };
 
@@ -26,6 +26,7 @@ const boardEl = document.getElementById("board");
 let prevGrid = null;
 let pieces = new Map();   // "r,c" -> DOM element
 let hlEls = [];
+let toastSeq = 0;         // 已处理的吃子提示序号
 
 /* ---------------- 棋盘底图（SVG） ---------------- */
 function buildGridSVG() {
@@ -303,30 +304,53 @@ function renderState(st) {
   sideState("r");
   sideState("b");
 
-  // 提示词
+  // 提示词（参赛提示词：发给 AI 的完整指令）
   for (const s of ["r", "b"]) {
     document.getElementById("prompt-" + s).textContent =
-      st.prompts[s] || "（尚未生成提示词）";
+      (st.agent_prompts && st.agent_prompts[s]) || "（尚未生成参赛提示词）";
   }
 
-  // 棋谱
+  // 计时器
+  const fmtClock = (sec) => {
+    if (sec == null) return "--";
+    if (sec < 60) return Math.round(sec) + "s";
+    const m = Math.floor(sec / 60), s = Math.round(sec % 60);
+    return m + "m " + s + "s";
+  };
+  for (const s of ["r", "b"]) {
+    const t = st.times[s] || {};
+    document.getElementById("time-" + s).textContent =
+      "⏱ 本手 " + fmtClock(t.last) + " · 累计 " + fmtClock(t.total);
+  }
+
+  // 吃子提示：检测到新的吃子步 → 浮层提示"谁吃了谁"
+  const lastMove = st.history.length ? st.history[st.history.length - 1] : null;
+  if (lastMove && lastMove.captured && lastMove.captured_piece && toastSeq !== st.history.length) {
+    toastSeq = st.history.length;
+    showCaptureToast(lastMove);
+  }
+
+  // 棋谱（增量渲染 + 仅贴近底部时自动跟随滚动）
   const histEl = document.getElementById("history");
+  const nearHistBottom = histEl.scrollHeight - histEl.scrollTop - histEl.clientHeight < 40;
   histEl.innerHTML = "";
   st.history.forEach((h, i) => {
     const li = document.createElement("li");
+    const timeTxt = h.time != null ? " · " + Math.round(h.time) + "s" : "";
     li.innerHTML = `<span class="no">${i + 1}.</span>
       <span class="zh">${h.side === "r" ? "红" : "黑"} ${h.zh}</span>
-      <span class="coord">${h.coord}</span>`;
+      <span class="coord">${h.coord}</span><span class="t">${timeTxt}</span>`;
     histEl.appendChild(li);
   });
-  histEl.scrollTop = histEl.scrollHeight;
+  if (nearHistBottom) histEl.scrollTop = histEl.scrollHeight;
 
-  // 日志
+  // 日志（用单调递增 log_seq 判断新日志，避免 200 条后冻结；仅贴近底部时跟随）
   const logsEl = document.getElementById("logs");
-  if (logsEl.dataset.last !== st.logs.length) {
-    logsEl.dataset.last = st.logs.length;
+  if (logsEl.dataset.seq !== st.log_seq) {
+    logsEl.dataset.seq = st.log_seq;
+    const nearLogsBottom = logsEl.scrollHeight - logsEl.scrollTop - logsEl.clientHeight < 40;
     logsEl.textContent = st.logs.join("\n");
-    logsEl.scrollTop = logsEl.scrollHeight;
+    if (nearLogsBottom) logsEl.scrollTop = logsEl.scrollHeight;
   }
 
   // 横幅
@@ -374,13 +398,28 @@ function msg(text, cls) {
 async function copyPrompt(side) {
   try {
     const st = await fetch("/api/state").then((r) => r.json());
-    const text = st.prompts[side];
-    if (!text) return msg("该方提示词尚未生成", "err");
+    const text = st.agent_prompts && st.agent_prompts[side];
+    if (!text) return msg("参赛提示词尚未生成", "err");
     await navigator.clipboard.writeText(text);
-    msg("已复制" + (side === "r" ? "红方" : "黑方") + "提示词", "ok");
+    msg("已复制" + (side === "r" ? "红方" : "黑方") + "参赛提示词", "ok");
   } catch (e) {
     msg("复制失败（浏览器权限）", "err");
   }
+}
+
+function showCaptureToast(h) {
+  const moverName = NAMES[h.piece] || h.piece;
+  const capturedName = NAMES[h.captured_piece] || h.captured_piece;
+  const sideZh = h.side === "r" ? "红方" : "黑方";
+  const toast = document.getElementById("capture-toast");
+  if (!toast) return;
+  toast.textContent = "🩸 " + sideZh + " " + moverName + " 吃了 " + capturedName;
+  toast.classList.remove("hidden");
+  toast.classList.remove("show");
+  void toast.offsetWidth; // 重启动画
+  toast.classList.add("show");
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => toast.classList.add("hidden"), 2600);
 }
 
 async function submitManual() {
@@ -417,7 +456,9 @@ async function forceMove() {
 
 async function apiReset(swap) {
   await post("/api/reset", { swap });
-  msg(swap ? "已交换先后手，开新局" : "已开新局", "ok");
+  msg(swap
+    ? "已开新局。交换先后手：请把红方/黑方参赛提示词对调发给两个 AI"
+    : "已开新局", "ok");
 }
 
 async function adjudicate(result) {

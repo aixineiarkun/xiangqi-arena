@@ -45,7 +45,8 @@ class TestScriptedAIsFullGame(unittest.TestCase):
             for game_no in range(2):
                 if game_no == 1:
                     loop.reset(swap=True)
-                    self.assertEqual(loop.file_map["r"], "black.md")
+                    # 新语义：文件始终颜色绑定，服务器不再互换角色
+                    self.assertEqual(loop.file_map["r"], "red.md")
                 rng = random.Random(1000 + game_no)
                 guard = 0
                 while not loop.game.is_over() and not loop.paused and guard < 800:
@@ -199,8 +200,24 @@ class TestHTTPServerE2E(unittest.TestCase):
         with urllib.request.urlopen("http://127.0.0.1:%d/" % self.PORT, timeout=5) as r:
             html = r.read().decode("utf-8")
         for token in ("象棋竞技场", "prompt-r", "prompt-b", "manual-input",
-                      "result-banner", "history", "app.js"):
+                      "result-banner", "history", "app.js", "capture-toast"):
             self.assertIn(token, html)
+
+    def test_agent_prompt_endpoint(self):
+        # 参赛提示词下载接口：内容含角色与正确路径；附件名与真正的 red.md 区分
+        req = urllib.request.Request("http://127.0.0.1:%d/api/agent/red.md" % self.PORT)
+        with urllib.request.urlopen(req, timeout=5) as r:
+            body = r.read().decode("utf-8")
+            disposition = r.headers.get("Content-Disposition", "")
+        self.assertIn("红方", body)
+        self.assertIn("red_agent.md", disposition)
+        self.assertNotIn("自行", body)
+        req2 = urllib.request.Request("http://127.0.0.1:%d/api/agent/black.md" % self.PORT)
+        with urllib.request.urlopen(req2, timeout=5) as r:
+            body2 = r.read().decode("utf-8")
+            disp2 = r.headers.get("Content-Disposition", "")
+        self.assertIn("黑方", body2)
+        self.assertIn("black_agent.md", disp2)
 
 
 if __name__ == "__main__":
