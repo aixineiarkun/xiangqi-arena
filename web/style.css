@@ -55,6 +55,18 @@ header {
 .pill.over { border-color: var(--red); color: #ff6b5e; }
 .pill.paused { border-color: #e67e22; color: #f0a45c; }
 
+.ctrl-btns { display: flex; gap: 8px; align-items: center; }
+.ctrl-btns button {
+  padding: 5px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--gold-dim);
+  background: var(--bg2);
+  color: var(--text);
+  cursor: pointer;
+  font-size: 13px;
+}
+.ctrl-btns button:hover { background: rgba(212, 175, 55, .15); border-color: var(--gold); }
+
 main {
   display: grid;
   grid-template-columns: 270px 1fr 270px;
@@ -139,6 +151,20 @@ main {
 @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .55; } }
 
 .prompt-box { display: flex; flex-direction: column; min-height: 0; }
+.prompt-box.collapsed pre { display: none; }
+.prompt-box.collapsed .prompt-head { margin-bottom: 0; }
+
+.collapse-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  font-size: 13px;
+  padding: 0 6px 0 0;
+  line-height: 1;
+}
+.collapse-btn:hover { color: var(--gold); }
+
 .prompt-head {
   display: flex;
   justify-content: space-between;

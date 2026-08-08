@@ -27,6 +27,7 @@ let prevGrid = null;
 let pieces = new Map();   // "r,c" -> DOM element
 let hlEls = [];
 let toastSeq = 0;         // 已处理的吃子提示序号
+let lastState = null;     // 最近一次状态（供控制按钮判断）
 
 /* ---------------- 棋盘底图（SVG） ---------------- */
 function buildGridSVG() {
@@ -264,6 +265,11 @@ function renderState(st) {
     setPill("game-status", "对局进行中", "playing");
     setPill("turn-indicator", (st.turn === "r" ? "红方" : "黑方") + "走棋", "playing");
   }
+  // 暂停/继续按钮文案
+  const pbtn = document.getElementById("btn-pause");
+  if (pbtn) {
+    pbtn.textContent = st.status === "paused" ? "▶ 继续" : "⏸ 暂停";
+  }
   document.getElementById("clock").textContent =
     "自然限着时钟 " + st.halfmove_clock + "/120";
 
@@ -368,6 +374,7 @@ function renderState(st) {
   } else {
     pb.classList.add("hidden");
   }
+  lastState = st;
 }
 
 /* ---------------- 轮询 ---------------- */
@@ -459,6 +466,30 @@ async function apiReset(swap) {
   msg(swap
     ? "已开新局。交换先后手：请把红方/黑方参赛提示词对调发给两个 AI"
     : "已开新局", "ok");
+}
+
+async function togglePause() {
+  if (!lastState) return;
+  if (lastState.status === "paused") {
+    const r = await post("/api/resume", {});
+    msg(r.ok ? "对局已恢复" : "恢复失败（可能已终局）", r.ok ? "ok" : "err");
+  } else {
+    const r = await post("/api/pause", {});
+    msg(r.ok ? "对局已暂停" : "暂停失败（可能已终局）", r.ok ? "ok" : "err");
+  }
+}
+
+async function restartGame() {
+  await post("/api/restart", {});
+  msg("已重新开始对局", "ok");
+}
+
+function togglePrompt(side) {
+  const box = document.querySelector("#side-" + side + " .prompt-box");
+  if (!box) return;
+  box.classList.toggle("collapsed");
+  const btn = box.querySelector(".collapse-btn");
+  if (btn) btn.textContent = box.classList.contains("collapsed") ? "▸" : "▾";
 }
 
 async function adjudicate(result) {

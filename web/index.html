@@ -14,6 +14,10 @@
     <span id="game-status" class="pill">加载中…</span>
     <span id="turn-indicator" class="pill">…</span>
     <span id="clock" class="pill dim">…</span>
+    <div class="ctrl-btns">
+      <button id="btn-pause" onclick="togglePause()">⏸ 暂停</button>
+      <button onclick="restartGame()">↻ 重新开始</button>
+    </div>
   </div>
 </header>
 
@@ -24,6 +28,7 @@
     <div id="time-r" class="ai-time">⏱ 本手 -- · 累计 --</div>
     <div class="prompt-box">
       <div class="prompt-head">
+        <button class="collapse-btn" onclick="togglePrompt('r')" title="折叠/展开">▾</button>
         <span>参赛提示词 · 发给红方 AI（一次性）</span>
         <div class="prompt-actions">
           <button onclick="copyPrompt('r')">📋 复制</button>
@@ -54,6 +59,7 @@
           <button onclick="forceMove()">提交并继续</button>
         </div>
         <div class="btns">
+          <button onclick="togglePause()">▶ 继续对局</button>
           <button onclick="adjudicate('r')">判红胜</button>
           <button onclick="adjudicate('b')">判黑胜</button>
           <button onclick="adjudicate('draw')">判和</button>
@@ -74,6 +80,7 @@
     <div id="time-b" class="ai-time">⏱ 本手 -- · 累计 --</div>
     <div class="prompt-box">
       <div class="prompt-head">
+        <button class="collapse-btn" onclick="togglePrompt('b')" title="折叠/展开">▾</button>
         <span>参赛提示词 · 发给黑方 AI（一次性）</span>
         <div class="prompt-actions">
           <button onclick="copyPrompt('b')">📋 复制</button>

@@ -81,6 +81,14 @@ class Arena:
         with self.lock:
             return self.loop.reset(swap=swap)
 
+    def pause(self):
+        with self.lock:
+            return self.loop.pause()
+
+    def resume(self):
+        with self.lock:
+            return self.loop.resume()
+
     def adjudicate(self, result):
         with self.lock:
             return {"ok": self.loop.adjudicate_manual(result)}
@@ -179,6 +187,13 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/reset":
             self.arena.reset(swap=bool(data.get("swap")))
             return self._json({"ok": True})
+        if path == "/api/restart":
+            self.arena.reset(swap=False)
+            return self._json({"ok": True})
+        if path == "/api/pause":
+            return self._json({"ok": self.arena.pause()})
+        if path == "/api/resume":
+            return self._json({"ok": self.arena.resume()})
         if path == "/api/adjudicate":
             result = data.get("result")
             if result not in ("r", "b", "draw"):

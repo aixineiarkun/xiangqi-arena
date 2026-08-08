@@ -251,7 +251,10 @@ class GameLoop:
         return self.submit_move(side, content)
 
     def run(self, stop=None, max_steps=None):
-        """阻塞主循环，直到终局/暂停/收到停止信号。"""
+        """阻塞主循环：处理走法直到终局/收到停止信号。
+
+        暂停时不处理走法但保持线程存活（可随时 resume 恢复，无需重启线程）。
+        """
         if self.game.is_over():
             self.log("已终局：" + self.game.result_text())
             return
@@ -259,13 +262,34 @@ class GameLoop:
             self.write_prompt(self.game.turn)
         steps = 0
         while stop is None or not stop.is_set():
-            if self.paused or self.game.is_over():
+            if self.game.is_over():
                 break
-            self.process(self.game.turn)
-            steps += 1
+            if not self.paused:
+                self.process(self.game.turn)
+            steps += 1  # 按轮次计数，暂停轮也计入（避免暂停时 max_steps 永不触发）
             if max_steps is not None and steps >= max_steps:
                 break
             time.sleep(self.poll_interval)
+
+    def pause(self, reason="用户手动暂停"):
+        """手动暂停对局（停止处理走法，等待恢复）。返回是否生效。"""
+        if self.game.is_over() or self.paused:
+            return False
+        self.paused = True
+        self.pause_reason = reason
+        self.log("已暂停：" + reason)
+        self.save_state()
+        return True
+
+    def resume(self):
+        """恢复对局。返回是否生效。"""
+        if not self.paused:
+            return False
+        self.paused = False
+        self.pause_reason = None
+        self.log("已恢复对局")
+        self.save_state()
+        return True
 
     # ---------------- 状态/持久化 ----------------
 

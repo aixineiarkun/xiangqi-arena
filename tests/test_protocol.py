@@ -276,5 +276,35 @@ class TestStateExtras(unittest.TestCase):
             self.assertAlmostEqual(loop2._total_time["r"], 12.5)
 
 
+class TestManualPause(unittest.TestCase):
+    def test_pause_and_resume(self):
+        with tempfile.TemporaryDirectory() as td:
+            loop = GameLoop(td, poll_interval=0.01)
+            loop.write_prompt("r")
+            self.assertTrue(loop.pause())
+            self.assertFalse(loop.pause())  # 已暂停，重复暂停无效
+            self.assertTrue(loop.paused)
+            self.assertEqual(loop.state_dict()["status"], "paused")
+            # 暂停期间追加走法不应被处理
+            with open(loop._path("r"), "a", encoding="utf-8") as f:
+                f.write("\nh3-e3\n")
+            loop.run(max_steps=5)
+            self.assertEqual(len(loop.game.history), 0)
+            # 恢复后继续处理
+            self.assertTrue(loop.resume())
+            self.assertFalse(loop.paused)
+            loop.run(max_steps=5)
+            self.assertEqual(len(loop.game.history), 1)
+
+    def test_pause_persists_in_state(self):
+        with tempfile.TemporaryDirectory() as td:
+            loop = GameLoop(td)
+            loop.write_prompt("r")
+            loop.pause()
+            loop2 = GameLoop.from_dir(td)
+            self.assertTrue(loop2.paused)
+            self.assertTrue(loop2.resume())
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -220,5 +220,26 @@ class TestHTTPServerE2E(unittest.TestCase):
         self.assertIn("black_agent.md", disp2)
 
 
+    def test_pause_resume_restart_api(self):
+        r = http_post(self.PORT, "/api/pause", {})
+        self.assertTrue(r["ok"])
+        st = http_get(self.PORT, "/api/state")
+        self.assertEqual(st["status"], "paused")
+        # 暂停中提交走法应被拒绝
+        ev = http_post(self.PORT, "/api/move", {"text": "h3-e3"})
+        self.assertEqual(ev["event"], "paused")
+        r = http_post(self.PORT, "/api/resume", {})
+        self.assertTrue(r["ok"])
+        st = http_get(self.PORT, "/api/state")
+        self.assertEqual(st["status"], "playing")
+        # 重新开始：历史清空，回到初始局面
+        r = http_post(self.PORT, "/api/restart", {})
+        self.assertTrue(r["ok"])
+        st = http_get(self.PORT, "/api/state")
+        self.assertEqual(len(st["history"]), 0)
+        self.assertEqual(st["turn"], "r")
+        self.assertEqual(st["status"], "playing")
+
+
 if __name__ == "__main__":
     unittest.main()
