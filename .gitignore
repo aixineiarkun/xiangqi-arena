@@ -3,3 +3,6 @@ __pycache__/
 game/
 .scratch/
 server_test.log
+*.tmp
+*tmp*.json
+listing_tmp.html

@@ -67,6 +67,14 @@ class GameLoop:
         self.file_map = {"r": "red.md", "b": "black.md"}  # 交换先后手时互换
         self._base = {"r": 0, "b": 0}
         os.makedirs(game_dir, exist_ok=True)
+        self._init_baseline()  # 已有文件视为已消费，只读新增内容（崩溃恢复关键）
+
+    def _init_baseline(self):
+        for s in ("r", "b"):
+            try:
+                self._base[s] = os.path.getsize(self._path(s))
+            except OSError:
+                self._base[s] = 0
 
     # ---------------- 日志 ----------------
 
