@@ -216,6 +216,14 @@ class GameLoop:
             except OSError:
                 prompts[s] = ""
         status = "over" if self.game.is_over() else ("paused" if self.paused else "playing")
+        history = []
+        for e in self.game.history:
+            m = (e["from"][0], e["from"][1], e["to"][0], e["to"][1])
+            history.append({
+                **e,
+                "zh": format_zh(e["piece"], m, e["side"]),
+                "coord": coord_str(m),
+            })
         return {
             "board": [list(row) for row in self.game.board.grid],
             "turn": self.game.turn,
@@ -224,7 +232,7 @@ class GameLoop:
             "reason": self.game.reason,
             "retry_counts": self.retry_counts,
             "pause_reason": self.pause_reason,
-            "history": self.game.history,
+            "history": history,
             "logs": self.log_lines[-200:],
             "prompts": prompts,
             "halfmove_clock": self.game.halfmove_clock,
@@ -263,6 +271,17 @@ class GameLoop:
         return cls(game_dir, **kw)
 
     # ---------------- 重开 ----------------
+
+    def adjudicate_manual(self, result):
+        """人工介入判终：result ∈ r / b / draw。返回是否生效。"""
+        if self.game.is_over():
+            return False
+        self.game._end(result, "manual")
+        self.paused = False
+        self.pause_reason = None
+        self.log("人工判终：" + self.game.result_text())
+        self.save_state()
+        return True
 
     def reset(self, swap=False):
         """开新局。swap=True 时红黑两方交换 md 文件身份（交换先后手）。"""

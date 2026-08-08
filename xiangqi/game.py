@@ -27,11 +27,13 @@ WIN_REASON = {
     "checkmate": "将死",
     "stalemate": "困毙（无子可动）",
     "perpetual_check": "长将判负",
+    "manual": "人工判负",
 }
 DRAW_REASON = {
     "threefold_repetition": "三次重复局面判和",
     "sixty_move_rule": "自然限着（60回合无吃子无兵动）判和",
     "insufficient_material": "双方无子可胜判和",
+    "manual": "人工判和",
 }
 
 NATURAL_LIMIT_HALFMOVES = 120  # 60 回合
