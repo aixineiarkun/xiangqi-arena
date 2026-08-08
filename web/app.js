@@ -316,18 +316,7 @@ function renderState(st) {
       (st.agent_prompts && st.agent_prompts[s]) || "（尚未生成参赛提示词）";
   }
 
-  // 计时器
-  const fmtClock = (sec) => {
-    if (sec == null) return "--";
-    if (sec < 60) return Math.round(sec) + "s";
-    const m = Math.floor(sec / 60), s = Math.round(sec % 60);
-    return m + "m " + s + "s";
-  };
-  for (const s of ["r", "b"]) {
-    const t = st.times[s] || {};
-    document.getElementById("time-" + s).textContent =
-      "⏱ 本手 " + fmtClock(t.last) + " · 累计 " + fmtClock(t.total);
-  }
+  updateGameClock();
 
   // 吃子提示：检测到新的吃子步 → 浮层提示"谁吃了谁"
   const lastMove = st.history.length ? st.history[st.history.length - 1] : null;
@@ -342,10 +331,9 @@ function renderState(st) {
   histEl.innerHTML = "";
   st.history.forEach((h, i) => {
     const li = document.createElement("li");
-    const timeTxt = h.time != null ? " · " + Math.round(h.time) + "s" : "";
     li.innerHTML = `<span class="no">${i + 1}.</span>
       <span class="zh">${h.side === "r" ? "红" : "黑"} ${h.zh}</span>
-      <span class="coord">${h.coord}</span><span class="t">${timeTxt}</span>`;
+      <span class="coord">${h.coord}</span>`;
     histEl.appendChild(li);
   });
   if (nearHistBottom) histEl.scrollTop = histEl.scrollHeight;
@@ -496,6 +484,17 @@ async function adjudicate(result) {
   const r = await post("/api/adjudicate", { result });
   msg(r.ok ? "已人工判终" : "判定失败（对局已终？）", r.ok ? "ok" : "err");
 }
+
+/* ---------------- 对局用时（单纯整体计时） ---------------- */
+function updateGameClock() {
+  const el = document.getElementById("game-clock");
+  if (!el || !lastState || !lastState.game_started) return;
+  const sec = Math.max(0, Math.floor(Date.now() / 1000 - lastState.game_started));
+  const mm = String(Math.floor(sec / 60)).padStart(2, "0");
+  const ss = String(sec % 60).padStart(2, "0");
+  el.textContent = "⏱ 对局用时 " + mm + ":" + ss;
+}
+setInterval(updateGameClock, 1000);
 
 /* ---------------- 启动 ---------------- */
 boardEl.style.width = BW + "px";

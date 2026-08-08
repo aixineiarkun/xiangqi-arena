@@ -249,7 +249,7 @@ class TestAgentPrompt(unittest.TestCase):
 
 
 class TestStateExtras(unittest.TestCase):
-    def test_state_dict_has_agent_prompts_times_log_seq(self):
+    def test_state_dict_has_agent_prompts_game_started_log_seq(self):
         td = tempfile.TemporaryDirectory()
         self.addCleanup(td.cleanup)
         loop = GameLoop(td.name)
@@ -257,23 +257,20 @@ class TestStateExtras(unittest.TestCase):
         st = loop.state_dict()
         self.assertIn("红方", st["agent_prompts"]["r"])
         self.assertIn("黑方", st["agent_prompts"]["b"])
-        self.assertIn("times", st)
+        self.assertIn("game_started", st)  # 单纯整体计时起点
         self.assertIn("log_seq", st)
         self.assertGreaterEqual(st["log_seq"], 1)
         loop.submit_move("r", "h3-e3")
-        st2 = loop.state_dict()
-        self.assertIsNotNone(st2["history"][-1].get("time"))
-        self.assertGreaterEqual(st2["times"]["r"]["total"], 0)
+        self.assertEqual(len(loop.game.history), 1)
 
-    def test_times_persist_across_restart(self):
+    def test_game_started_persists_across_restart(self):
         with tempfile.TemporaryDirectory() as td:
             loop = GameLoop(td)
             loop.write_prompt("r")
-            loop.submit_move("r", "h3-e3")
-            loop._total_time["r"] = 12.5
+            loop.game_started = 12345.0
             loop.save_state()
             loop2 = GameLoop.from_dir(td)
-            self.assertAlmostEqual(loop2._total_time["r"], 12.5)
+            self.assertAlmostEqual(loop2.game_started, 12345.0)
 
 
 class TestManualPause(unittest.TestCase):

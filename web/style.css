@@ -114,16 +114,6 @@ main {
 .ai-status.done { color: #7fd6a0; }
 .ai-status.paused { color: #f0a45c; }
 
-.ai-time {
-  font-size: 12px;
-  color: var(--text-dim);
-  padding: 4px 10px;
-  border-radius: 8px;
-  background: var(--bg1);
-  border: 1px dashed var(--line);
-  text-align: center;
-}
-
 .capture-toast {
   position: absolute;
   left: 50%;
@@ -346,7 +336,6 @@ main {
 .history .no { color: var(--text-dim); min-width: 28px; }
 .history .zh { color: var(--text); }
 .history .coord { color: var(--text-dim); }
-.history .t { color: #7aa5d8; font-size: 11px; margin-left: auto; }
 .logs {
   background: #14141c;
   border: 1px solid var(--line);

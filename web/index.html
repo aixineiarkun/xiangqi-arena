@@ -14,6 +14,7 @@
     <span id="game-status" class="pill">加载中…</span>
     <span id="turn-indicator" class="pill">…</span>
     <span id="clock" class="pill dim">…</span>
+    <span id="game-clock" class="pill dim">⏱ 对局用时 00:00</span>
     <div class="ctrl-btns">
       <button id="btn-pause" onclick="togglePause()">⏸ 暂停</button>
       <button onclick="restartGame()">↻ 重新开始</button>
@@ -25,7 +26,6 @@
   <aside class="side" id="side-r">
     <h2><span class="dot red"></span>红方</h2>
     <div id="status-r" class="ai-status">等待…</div>
-    <div id="time-r" class="ai-time">⏱ 本手 -- · 累计 --</div>
     <div class="prompt-box">
       <div class="prompt-head">
         <button class="collapse-btn" onclick="togglePrompt('r')" title="折叠/展开">▾</button>
@@ -33,7 +33,6 @@
         <div class="prompt-actions">
           <button onclick="copyPrompt('r')">📋 复制</button>
           <a href="/api/agent/red.md" download>⬇ 下载</a>
-          <a href="/api/file/red.md" target="_blank" title="查看逐手局面 md 原文">◉ 实时局面</a>
         </div>
       </div>
       <pre id="prompt-r"></pre>
@@ -77,7 +76,6 @@
   <aside class="side" id="side-b">
     <h2><span class="dot black"></span>黑方</h2>
     <div id="status-b" class="ai-status">等待…</div>
-    <div id="time-b" class="ai-time">⏱ 本手 -- · 累计 --</div>
     <div class="prompt-box">
       <div class="prompt-head">
         <button class="collapse-btn" onclick="togglePrompt('b')" title="折叠/展开">▾</button>
@@ -85,7 +83,6 @@
         <div class="prompt-actions">
           <button onclick="copyPrompt('b')">📋 复制</button>
           <a href="/api/agent/black.md" download>⬇ 下载</a>
-          <a href="/api/file/black.md" target="_blank" title="查看逐手局面 md 原文">◉ 实时局面</a>
         </div>
       </div>
       <pre id="prompt-b"></pre>

@@ -107,10 +107,8 @@ class GameLoop:
         # "交换先后手" = 把红/黑参赛提示词对调发给两个 AI（见 reset 说明）
         self.file_map = {"r": "red.md", "b": "black.md"}
         self._base = {"r": 0, "b": 0}
-        # 计时（秒）：每手开始时刻 / 本手耗时 / 累计耗时
-        self._turn_started = {"r": None, "b": None}
-        self._last_time = {"r": None, "b": None}
-        self._total_time = {"r": 0.0, "b": 0.0}
+        # 对局计时：开局时刻（墙钟），用于显示"对局用时"（单纯整体计时）
+        self.game_started = time.time()
         os.makedirs(game_dir, exist_ok=True)
         self._init_baseline()  # 已有文件视为已消费，只读新增内容（崩溃恢复关键）
 
@@ -142,7 +140,6 @@ class GameLoop:
         with open(self._path(side), "w", encoding="utf-8") as f:
             f.write(content)
         self._reset_base(side)
-        self._turn_started[side] = time.monotonic()  # 计时起点
         self.log("已把提示词写入 %s（轮到%s）" % (self.file_map[side],
                                               "红" if side == "r" else "黑"))
         return content
@@ -202,15 +199,7 @@ class GameLoop:
             return self._invalid(side, text, e.reason)
 
         self.retry_counts[side] = 0
-        # 计时：本手耗时 = 写提示词时刻 → 落子时刻
-        started = self._turn_started.get(side)
-        elapsed = (time.monotonic() - started) if started else None
-        if elapsed is not None:
-            self._total_time[side] += elapsed
-            self._last_time[side] = elapsed
         m = self.game.history[-1]
-        if elapsed is not None:
-            m["time"] = round(elapsed, 1)
         zh = format_zh(m["piece"], (m["from"][0], m["from"][1], m["to"][0], m["to"][1]), side)
         self.log("%s 走：%s（%s）" % ("红" if side == "r" else "黑", zh, coord_str(move)))
         self.save_state()
@@ -322,15 +311,12 @@ class GameLoop:
             "history": history,
             "logs": self.log_lines[-200:],
             "log_seq": len(self.log_lines),  # 单调递增，前端据此判断是否有新日志（防200条冻结）
-            "prompts": prompts,              # 逐手局面 md 原文（实时局面）
+            "prompts": prompts,              # 逐手局面 md 原文（备用接口 /api/file/*）
             "agent_prompts": {               # 参赛提示词：网页复制/下载的就是它
                 "r": render_agent_prompt("r", self.game_dir),
                 "b": render_agent_prompt("b", self.game_dir),
             },
-            "times": {
-                "r": {"last": self._last_time["r"], "total": round(self._total_time["r"], 1)},
-                "b": {"last": self._last_time["b"], "total": round(self._total_time["b"], 1)},
-            },
+            "game_started": self.game_started,  # 对局用时起点（墙钟，秒）
             "halfmove_clock": self.game.halfmove_clock,
         }
 
@@ -342,7 +328,7 @@ class GameLoop:
                 "paused": self.paused,
                 "pause_reason": self.pause_reason,
                 "base": dict(self._base),          # S2：文件基线持久化
-                "times": {s: self._total_time[s] for s in ("r", "b")},
+                "game_started": self.game_started, # 对局计时起点（跨重启延续）
             },
         }
         path = os.path.join(self.game_dir, "state.json")
@@ -363,8 +349,7 @@ class GameLoop:
             loop.retry_counts = meta.get("retry_counts", {"r": 0, "b": 0})
             loop.paused = meta.get("paused", False)
             loop.pause_reason = meta.get("pause_reason")
-            loop._total_time = {s: float(meta.get("times", {}).get(s, 0.0))
-                                for s in ("r", "b")}
+            loop.game_started = float(meta.get("game_started", time.time()))
             # S2 修复：恢复文件基线。若当前文件比已消费偏移大 → 存在在途未消费
             # 走法，基线保持原值，process() 会补读它；若文件被外部重写（更小）→ 回退读全文
             saved_base = meta.get("base", {})
@@ -375,7 +360,6 @@ class GameLoop:
                     cur = 0
                 base = int(saved_base.get(s, 0) or 0)
                 loop._base[s] = base if cur >= base else 0
-            loop._turn_started[loop.game.turn] = time.monotonic()
             return loop
         return cls(game_dir, **kw)
 
@@ -403,9 +387,7 @@ class GameLoop:
         self.retry_counts = {"r": 0, "b": 0}
         self.paused = False
         self.pause_reason = None
-        self._total_time = {"r": 0.0, "b": 0.0}
-        self._last_time = {"r": None, "b": None}
-        self._turn_started = {"r": None, "b": None}
+        self.game_started = time.time()  # 新局计时从此刻起
         if swap:
             self.log("已开启新局（交换先后手：请把红方/黑方参赛提示词对调发给两个 AI）")
         else:
