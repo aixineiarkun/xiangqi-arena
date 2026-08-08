@@ -103,6 +103,21 @@ class TestProcess(unittest.TestCase):
         self.assertIsNone(ev)  # 只记录忽略，不消费当前方
         self.assertEqual(loop.game.turn, "r")
 
+    def test_stray_input_gets_visible_notice(self):
+        # 非当前方（黑方文件）追加 → 黑方文件里必须出现可见的"被忽略"说明，
+        # 且该说明会被立即消费，不会在下一次 process("b") 里被当作黑方走法重读。
+        loop = self._loop()
+        with open(loop._path("b"), "a", encoding="utf-8") as f:
+            f.write("\nb10-g8\n")
+        loop.process("r")
+        content = io.open(loop._path("b"), encoding="utf-8").read()
+        self.assertIn("已忽略你上一条追加", content)
+        self.assertIn("轮到红方走棋", content)
+        self.assertEqual(loop.game.turn, "r")
+        # 模拟黑方回合再来一次 process("b")——文件里那段说明不得被当成走法
+        ev = loop.process("b")
+        self.assertIsNone(ev)
+
     def test_full_game_via_files(self):
         loop = self._loop()
         rng = random.Random(42)
@@ -223,6 +238,17 @@ class TestAgentPrompt(unittest.TestCase):
             for kw in ("自行", "查找", "搜索", "定位"):
                 self.assertNotIn(kw, p)
 
+    def test_prompt_warns_utf16_and_encoding_safe_append(self):
+        # Windows 编码坑必须有提示词级防护：UTF-16 会破坏 UTF-8 解析
+        for side in ("r", "b"):
+            with tempfile.TemporaryDirectory() as td:
+                p = render_agent_prompt(side, td)
+                self.assertIn("AppendAllText", p)
+                self.assertIn("ASCII", p)
+                self.assertIn("忽略", p)
+                self.assertIn("暂停", p)          # 重试超限、暂停等说明
+                self.assertIn("终局", p)
+
     def test_black_agent_prompt_fields(self):
         with tempfile.TemporaryDirectory() as td:
             p = render_agent_prompt("b", td)
@@ -230,6 +256,17 @@ class TestAgentPrompt(unittest.TestCase):
             self.assertIn(os.path.join(os.path.abspath(td), "black.md"), p)
             self.assertIn("h10-g8", p)
             self.assertIn("小写字母", p)
+
+    def test_adjudicate_announces_over_to_both_files(self):
+        # 人工判终/终局 → 红黑双方文件都要出现「终局」说明，AI 据此停止
+        with tempfile.TemporaryDirectory() as td:
+            loop = GameLoop(td)
+            loop.write_prompt("r")
+            self.assertTrue(loop.adjudicate_manual("r"))  # 判红方胜
+            for side in ("r", "b"):
+                content = io.open(loop._path(side), encoding="utf-8").read()
+                self.assertIn("终局", content)
+                self.assertIn("红方胜", content)
 
     def test_path_is_dynamic(self):
         # 换临时目录 → 路径跟着变（项目挪位置重启后不炸）
@@ -285,6 +322,28 @@ class TestManualPause(unittest.TestCase):
             loop2 = GameLoop.from_dir(td)
             self.assertTrue(loop2.paused)
             self.assertTrue(loop2.resume())
+
+    def test_pause_notifies_current_side_in_file(self):
+        # 暂停要把明确的"已暂停"信息写进当前方文件，AI 才能区分"等待中/暂停中"
+        with tempfile.TemporaryDirectory() as td:
+            loop = GameLoop(td)
+            loop.write_prompt("r")
+            loop.pause(reason="测试暂停")
+            content = io.open(loop._path("r"), encoding="utf-8").read()
+            self.assertIn("对局被人工暂停", content)
+            self.assertIn("测试暂停", content)
+
+    def test_retry_limit_notifies_paused_side(self):
+        with tempfile.TemporaryDirectory() as td:
+            from xiangqi.protocol import GameLoop as GL
+            loop = GL(td, retry_limit=2)
+            loop.write_prompt("r")
+            for _ in range(3):
+                loop.submit_move("r", "完全无法解析")
+            self.assertTrue(loop.paused)
+            content = io.open(loop._path("r"), encoding="utf-8").read()
+            self.assertIn("棋局已暂停", content)
+            self.assertIn("等待人工介入", content)
 
 
 class TestClockPause(unittest.TestCase):

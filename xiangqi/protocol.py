@@ -7,7 +7,8 @@ red.md / black.md 是唯一外部接口：
 
 应急机制（本模块内置）：
 - 非法/无法解析走法 → 追加重试提示词（附原因），计数超限 → 暂停等待人工；
-- 非当前方输入 → 忽略并记录；
+- 非当前方输入 → 忽略并向该方文件追加可见反馈（该方不会盲等）；
+- 暂停/恢复/终局 → 均向涉及方文件附服务器状态说明；
 - 每步落子后原子落盘 state.json，重启可从 state.json 恢复。
 """
 
@@ -93,21 +94,24 @@ def render_agent_prompt(side, game_dir):
     turn_word = "红方走棋" if side == "r" else "黑方走棋"
     path = os.path.join(os.path.abspath(game_dir), fname)
 
-    return f"""你是中国象棋「{color}方」AI 选手，正在通过文件协议与对手进行正式对局。你的任务：一直参赛，直到对局结束。
+    return f"""你是「{color}方」AI 选手，正在通过文件协议与对手进行正式对局。你的任务：一直参赛，直到对局结束。
 
 【你的文件】{path}
 （服务器把当前局面写在这里；你读完局面后，把走法【追加】到这里）
 
 【怎么走】
-1. 每隔 4~6 秒读取一次该文件（cat），对比内容是否变化。
-2. 只有文件更新且写着「轮到 {turn_word}」（或「你执{color}方」）时才轮到你。
+1. 每隔 4~6 秒读取一次该文件（内容），对比内容是否变化。
+2. 只有文件更新且写着「轮到 {turn_word}」时才轮到你；其余时候继续等待，不要追加任何内容。
 3. 读棋盘：9 列 a~i（a 在最左），10 行 1~10（第 1 行是红方底线）；你是{color}方，棋子在{half}，用{case_hint}表示。
-   注意：蹩马腿、塞象眼、炮需隔子吃、将帅不能对脸、兵卒过河才能横走；被将军必须应将。
-4. 想一步棋，用【追加】命令写回（只能 >> 追加，绝不能重写整个文件）：
+   注意：蹩马腿、塞象眼、炮需隔架吃、兵卒过河才能横走；被将军必须应将。
+4. 想一步棋，用【追加】写回（只能 >> 追加，绝不能重写整个文件）：
    echo "走法" >> "{path}"
-   格式二选一：坐标（如 {example}）或中文记谱（如 {zh_example}）。只写一步。
-5. 若文件出现「上一步未被接受 / 请重新走」的提示，重新走一步，直到成功。
-6. 出现「终局 / 胜负 / 和棋」即停止并简短总结。终局之前绝不退出、绝不停止循环。"""
+   格式二选一：坐标（如 {example}）或中文记谱（如 {zh_example}）。只回一行，且行内不要有任何空格、括号、注释或多余文字——否则会被判为无法解析而重试。
+   ⚠️ Windows 下请避免使用会产生 BOM/UTF-16 乱码的写入方式，如必须用 PowerShell，请改用只写入 UTF-8/ASCII：
+   [System.IO.File]::AppendAllText("{path}", "{example}"+"`n", [System.Text.Encoding]::ASCII)
+5. 若文件出现「上一步无效 / 请重新走」的提示，重新走一步，直到成功；若连续 5 次无效，服务器会暂停对局并提示「等待人工介入」，此时请停下等待，不要继续追加。
+6. 若文件出现「已忽略你的追加…非当前方」之类的提示，说明你的追加因为不是你的回合被服务器忽略了，请回到第 1 步耐心等待，不要重复盲发同一个走法。
+7. 出现「终局 / 胜负 / 和棋」即停止并简短总结。终局之前绝不退出、绝不停止循环。"""
 
 
 # ---------------------------------------------------------------- 提示词
@@ -204,6 +208,22 @@ class GameLoop:
                                 "（第 %d/%d 次重试）\n" % (reason, attempt, self.retry_limit))
         self.log("已向 %s 追加重试提示" % self.file_map[side])
 
+    def notice(self, side, text):
+        """向 side 方文件追加一段服务器状态说明（非走法），并立即消费游标。
+
+        只用于「非行走者」反馈（被忽略/暂停等），绝不会被下一次 process 当作走法重读。
+        """
+        self.files[side].append("\n\n---\n[服务器] %s\n" % text)
+        self.files[side].consume()
+
+    def announce_over(self):
+        """终局：把结果同步到双方文件，让外部 AI 看到「终局」即停止。"""
+        if self.game.is_over():
+            msg = ("\n\n=== 终局 ===\n%s\n对局已结束，请停止追加走法。\n"
+                   % self.game.result_text())
+            for s in ("r", "b"):
+                self.files[s].append(msg)
+
     # ---------------- 对局计时（暂停/终局冻结） ----------------
 
     def _clock_freeze(self):
@@ -248,6 +268,7 @@ class GameLoop:
 
         if self.game.is_over():
             self.log("终局：" + self.game.result_text())
+            self.announce_over()
             return {"event": "over", "move": move, "result": self.game.result_text()}
         self.write_prompt(opponent(side))
         return {"event": "ok", "move": move}
@@ -260,6 +281,8 @@ class GameLoop:
                                  % ("红" if side == "r" else "黑", self.retry_limit, reason))
             self._clock_freeze()  # 暂停等待人工 → 计时同步冻结
             self.log("暂停：" + self.pause_reason)
+            self.notice(side, "棋局已暂停（%s）。服务器暂不处理任何追加，请等待人工介入；"
+                         "恢复后本文件会重新出现新的提示词。" % self.pause_reason)
             self.save_state()
             return {"event": "paused", "reason": self.pause_reason}
         self.append_retry(side, reason, self.retry_counts[side])
@@ -272,9 +295,18 @@ class GameLoop:
     def process(self, side):
         """检查当前方及对方文件的新内容并处理。返回事件或 None。"""
         other = opponent(side)
-        if self.files[other].read_new().strip():
+        stray = self.files[other].read_new().strip()
+        if stray:
             self.files[other].consume()
             self.log("忽略非当前方(%s)的输入" % other)
+            # 关键反馈：被忽略方必须能看到"为什么没人理我"，否则只会盲目重复
+            if not self.paused and not self.game.is_over():
+                self.notice(other,
+                            "服务器已忽略你上一条追加：现在不是你的回合"
+                            "（当前轮到%s方走棋）。请等到本文件出现"
+                            "「轮到 %s方走棋」再追加，不要重复发送走法。"
+                            % ("红" if side == "r" else "黑",
+                               "红" if other == "r" else "黑"))
         content = self.files[side].read_new()
         if not content.strip():
             return None
@@ -288,6 +320,7 @@ class GameLoop:
         """
         if self.game.is_over():
             self.log("已终局：" + self.game.result_text())
+            self.announce_over()
             return
         if not os.path.exists(self._path(self.game.turn)):
             self.write_prompt(self.game.turn)
@@ -310,6 +343,8 @@ class GameLoop:
         self.pause_reason = reason
         self._clock_freeze()  # 暂停 → 对局计时冻结
         self.log("已暂停：" + reason)
+        self.notice(self.game.turn, "对局被人工暂停（%s）。暂不处理任何追加，请等待恢复。"
+                     % reason)
         self.save_state()
         return True
 
@@ -418,6 +453,7 @@ class GameLoop:
         self._clock_freeze()  # 终局停表
         self.log("人工判终：" + self.game.result_text())
         self.save_state()
+        self.announce_over()
         return True
 
     def reset(self, swap=False):
