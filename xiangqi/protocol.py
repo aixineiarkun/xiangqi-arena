@@ -161,7 +161,9 @@ class GameLoop:
                       for s, name in self.file_map.items()}
         # 已格式化的棋谱缓存（增量维护，避免每轮轮询对全量历史重算 zh/coord）
         self._history_fmt = [self._format_entry(e) for e in self.game.history]
-        # 对局计时：开局时刻（墙钟），用于显示"对局用时"（单纯整体计时）
+        # 对局计时：累计用时 + 当前计时段起点（暂停/终局冻结；跨重启延续）
+        self.clock_elapsed = 0.0
+        self.clock_running = not self.game.is_over()
         self.game_started = time.time()
         os.makedirs(game_dir, exist_ok=True)
         # 新建：已有文件视为已消费，只读新增内容（崩溃恢复由 from_dir 恢复游标）
@@ -202,6 +204,19 @@ class GameLoop:
                                 "（第 %d/%d 次重试）\n" % (reason, attempt, self.retry_limit))
         self.log("已向 %s 追加重试提示" % self.file_map[side])
 
+    # ---------------- 对局计时（暂停/终局冻结） ----------------
+
+    def _clock_freeze(self):
+        """把当前计时段累计入 clock_elapsed 并停止（暂停/终局时调用）。"""
+        if self.clock_running:
+            self.clock_elapsed += time.time() - self.game_started
+            self.clock_running = False
+
+    def _clock_start(self):
+        """开启（或续走）计时段（开新局/恢复对局时调用）。"""
+        self.game_started = time.time()
+        self.clock_running = True
+
     # ---------------- 走法处理 ----------------
 
     def submit_move(self, side, text):
@@ -227,6 +242,8 @@ class GameLoop:
         entry = self._format_entry(self.game.history[-1])
         self._history_fmt.append(entry)
         self.log("%s 走：%s（%s）" % ("红" if side == "r" else "黑", entry["zh"], entry["coord"]))
+        if self.game.is_over():
+            self._clock_freeze()  # 终局停表（先于 save_state，避免存档残留运行中时钟）
         self.save_state()
 
         if self.game.is_over():
@@ -241,6 +258,7 @@ class GameLoop:
             self.paused = True
             self.pause_reason = ("%s 方连续 %d 次走法无效（%s），已暂停，等待人工介入。"
                                  % ("红" if side == "r" else "黑", self.retry_limit, reason))
+            self._clock_freeze()  # 暂停等待人工 → 计时同步冻结
             self.log("暂停：" + self.pause_reason)
             self.save_state()
             return {"event": "paused", "reason": self.pause_reason}
@@ -290,6 +308,7 @@ class GameLoop:
             return False
         self.paused = True
         self.pause_reason = reason
+        self._clock_freeze()  # 暂停 → 对局计时冻结
         self.log("已暂停：" + reason)
         self.save_state()
         return True
@@ -300,6 +319,7 @@ class GameLoop:
             return False
         self.paused = False
         self.pause_reason = None
+        self._clock_start()  # 恢复 → 计时续走
         self.log("已恢复对局")
         self.save_state()
         return True
@@ -328,7 +348,9 @@ class GameLoop:
                 "r": render_agent_prompt("r", self.game_dir),
                 "b": render_agent_prompt("b", self.game_dir),
             },
-            "game_started": self.game_started,  # 对局用时起点（墙钟，秒）
+            "game_started": self.game_started,    # 当前计时段起点（墙钟，秒）
+            "clock_elapsed": self.clock_elapsed,  # 已累计对局用时（不含暂停，秒）
+            "clock_running": self.clock_running,  # 计时是否进行中（暂停/终局为 False）
             "halfmove_clock": self.game.halfmove_clock,
         }
 
@@ -340,7 +362,12 @@ class GameLoop:
                 "paused": self.paused,
                 "pause_reason": self.pause_reason,
                 "base": {s: self.files[s].base for s in self.file_map},  # S2：文件游标持久化
-                "game_started": self.game_started,  # 对局计时起点（跨重启延续）
+                # 运行中存档：把在途计时段一并计入 elapsed，恢复后计时段自"此刻"
+                # 重算——停机/暂停时长都不计入对局用时（跨重启延续累计值）
+                "clock_elapsed": self.clock_elapsed + ((time.time() - self.game_started)
+                                                       if self.clock_running else 0.0),
+                "clock_running": self.clock_running,
+                "game_started": self.game_started,
             },
         }
         path = os.path.join(self.game_dir, "state.json")
@@ -361,7 +388,16 @@ class GameLoop:
             loop.retry_counts = meta.get("retry_counts", {"r": 0, "b": 0})
             loop.paused = meta.get("paused", False)
             loop.pause_reason = meta.get("pause_reason")
-            loop.game_started = float(meta.get("game_started", time.time()))
+            loop.clock_elapsed = float(meta.get("clock_elapsed", 0.0) or 0.0)
+            loop.clock_running = bool(meta.get("clock_running", True)) and not loop.game.is_over()
+            if loop.clock_running:
+                # 运行中恢复：计时段自"此刻"起算——停机时长不计入对局用时
+                # （在途段已由 save_state 计入 clock_elapsed）
+                loop.game_started = time.time()
+            else:
+                loop.game_started = float(meta.get("game_started", time.time()))
+            # 防御：若存档在"终局冻结先于存档"的间隙崩溃，恢复时以真实局面为准停表
+            loop.clock_running = loop.clock_running and not loop.game.is_over()
             # S2 修复：恢复文件游标。若当前文件比已消费游标大 → 存在在途未消费走法，
             # 游标保持原值，process() 会补读它；若文件被外部重写（更小）→ 回退读全文。
             saved_base = meta.get("base", {})
@@ -379,6 +415,7 @@ class GameLoop:
         self.game._end(result, "manual")
         self.paused = False
         self.pause_reason = None
+        self._clock_freeze()  # 终局停表
         self.log("人工判终：" + self.game.result_text())
         self.save_state()
         return True
@@ -395,6 +432,8 @@ class GameLoop:
         self.retry_counts = {"r": 0, "b": 0}
         self.paused = False
         self.pause_reason = None
+        self.clock_elapsed = 0.0   # 新局计时归零
+        self.clock_running = True
         self.game_started = time.time()  # 新局计时从此刻起
         if swap:
             self.log("已开启新局（交换先后手：请把红方/黑方参赛提示词对调发给两个 AI）")

@@ -75,6 +75,7 @@ class Arena:
                 self.loop.paused = False
                 self.loop.pause_reason = None
                 self.loop.retry_counts = {"r": 0, "b": 0}
+                self.loop._clock_start()  # 人工介入解除暂停 → 计时续走
                 self.loop.log("人工介入：解除暂停，继续对局")
             return self.loop.submit_move(self.loop.game.turn, text)
 

@@ -256,15 +256,6 @@ class TestStateExtras(unittest.TestCase):
         loop.submit_move("r", "h3-e3")
         self.assertEqual(len(loop.game.history), 1)
 
-    def test_game_started_persists_across_restart(self):
-        with tempfile.TemporaryDirectory() as td:
-            loop = GameLoop(td)
-            loop.write_prompt("r")
-            loop.game_started = 12345.0
-            loop.save_state()
-            loop2 = GameLoop.from_dir(td)
-            self.assertAlmostEqual(loop2.game_started, 12345.0)
-
 
 class TestManualPause(unittest.TestCase):
     def test_pause_and_resume(self):
@@ -294,6 +285,78 @@ class TestManualPause(unittest.TestCase):
             loop2 = GameLoop.from_dir(td)
             self.assertTrue(loop2.paused)
             self.assertTrue(loop2.resume())
+
+
+class TestClockPause(unittest.TestCase):
+    """对局计时：暂停/终局冻结、恢复续走、跨重启延续（用假时钟做确定性断言）。"""
+
+    def _fake_time(self, fn):
+        import xiangqi.protocol as proto
+        real = proto.time.time
+        state = {"t": 1000.0}
+        proto.time.time = lambda: state["t"]
+        try:
+            return fn(state)
+        finally:
+            proto.time.time = real
+
+    def test_pause_freezes_and_resume_continues(self):
+        def run(state):
+            with tempfile.TemporaryDirectory() as td:
+                loop = GameLoop(td)
+                loop.write_prompt("r")
+                self.assertTrue(loop.clock_running)
+                state["t"] = 1010.0          # 对局进行 10s
+                self.assertTrue(loop.pause())
+                st = loop.state_dict()
+                self.assertFalse(st["clock_running"])
+                self.assertAlmostEqual(st["clock_elapsed"], 10.0)
+                state["t"] = 1020.0          # 暂停期间时间流逝不计入
+                st = loop.state_dict()
+                self.assertAlmostEqual(st["clock_elapsed"], 10.0)
+                self.assertTrue(loop.resume())
+                state["t"] = 1035.0
+                st = loop.state_dict()
+                self.assertTrue(st["clock_running"])
+                self.assertAlmostEqual(st["game_started"], 1020.0)  # 计时段自恢复起算
+                total = st["clock_elapsed"] + (state["t"] - st["game_started"])
+                self.assertAlmostEqual(total, 25.0)  # 10（暂停前）+ 15（恢复后）
+        self._fake_time(run)
+
+    def test_clock_persists_across_restart(self):
+        def run(state):
+            with tempfile.TemporaryDirectory() as td:
+                loop = GameLoop(td)
+                loop.write_prompt("r")
+                state["t"] = 1010.0
+                loop.pause()               # 冻结在 10s
+                loop.save_state()
+                loop2 = GameLoop.from_dir(td)
+                self.assertFalse(loop2.clock_running)
+                self.assertAlmostEqual(loop2.clock_elapsed, 10.0)
+                state["t"] = 1020.0        # 暂停态跨重启后仍冻结，累计不变
+                st = loop2.state_dict()
+                self.assertAlmostEqual(st["clock_elapsed"], 10.0)
+        self._fake_time(run)
+
+    def test_running_clock_persists_elapsed_and_excludes_downtime(self):
+        # 运行中存档：在途段计入 elapsed；恢复后段起点自"此刻"重算（停机时长不计入）
+        def run(state):
+            with tempfile.TemporaryDirectory() as td:
+                loop = GameLoop(td)
+                loop.write_prompt("r")
+                state["t"] = 1010.0      # 运行 10s
+                loop.save_state()        # 在途 10s 一并计入存档
+                state["t"] = 2020.0      # 停机 1010s（不计入对局用时）
+                loop2 = GameLoop.from_dir(td)
+                self.assertTrue(loop2.clock_running)
+                self.assertAlmostEqual(loop2.clock_elapsed, 10.0)   # 运行时间保留
+                self.assertAlmostEqual(loop2.game_started, 2020.0)  # 段起点=恢复时刻
+                state["t"] = 2030.0      # 恢复后再运行 10s
+                st = loop2.state_dict()
+                total = st["clock_elapsed"] + (state["t"] - st["game_started"])
+                self.assertAlmostEqual(total, 20.0)  # 10 + 10（停机 1010s 不计入）
+        self._fake_time(run)
 
 
 if __name__ == "__main__":

@@ -385,7 +385,7 @@ function togglePrompt(side) {
   if (!box) return;
   box.classList.toggle("collapsed");
   const btn = box.querySelector(".collapse-btn");
-  if (btn) btn.textContent = box.classList.contains("collapsed") ? "▸" : "▾";
+  if (btn) btn.textContent = box.classList.contains("collapsed") ? "展开" : "收起";
 }
 
 async function restartGame() {
@@ -399,11 +399,15 @@ async function adjudicate(result) {
   msg(r.ok ? "已人工判终" : "判定失败（对局已终？）", r.ok ? "ok" : "err");
 }
 
-/* ---------------- 对局用时（单纯整体计时） ---------------- */
+/* ---------------- 对局用时（累计用时 + 当前计时段；暂停/终局冻结） ---------------- */
 function updateGameClock() {
   const el = document.getElementById("game-clock");
-  if (!el || !lastState || !lastState.game_started) return;
-  const sec = Math.max(0, Math.floor(Date.now() / 1000 - lastState.game_started));
+  if (!el || !lastState) return;
+  let sec = lastState.clock_elapsed || 0;
+  if (lastState.clock_running && lastState.game_started) {
+    sec += Math.max(0, Date.now() / 1000 - lastState.game_started);
+  }
+  sec = Math.floor(sec);  // elapsed 为浮点累计值，整体取整再显示
   const mm = String(Math.floor(sec / 60)).padStart(2, "0");
   const ss = String(sec % 60).padStart(2, "0");
   el.textContent = "⏱ 对局用时 " + mm + ":" + ss;
