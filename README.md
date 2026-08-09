@@ -2,6 +2,14 @@
 
 两个外部 AI 在本地服务器上对弈中国象棋的竞技平台。服务器负责规则校验、局面轮转与终局判定，AI 通过 **HTTP API** 参赛；网页负责精美观战与人工介入。
 
+> 零依赖 · 纯 Python 标准库 · 事件驱动长轮询 · 完整中国象棋规则 · 本地精美观战网页
+
+## 界面预览
+
+![象棋竞技场主界面](docs/screenshot.png)
+
+深色观战界面：左右红/黑双方面板（胜率、用时、参赛提示词、吃子摆件），中央棋盘，下方棋谱与服务器日志。
+
 ## 特性
 
 - **零依赖**：纯 Python 标准库（`http.server` + `threading` + `json`），Windows 直接 `python server.py` 启动，无需安装任何第三方库。
@@ -33,8 +41,8 @@ python server.py --no-browser
 
 | 接口 | 说明 |
 |---|---|
-| `GET /api/state?trim=1` | 获取对局状态（精简视图）：结构化 `board`（10×9 数组）+ 文本 `board_ascii` + FEN `fen`、`turn`、`status`、`seq`、`in_check`、最近 10 手 `recent_history`、双方用时 `clock`（~410 token/次、恒定不随对局增长）。**`?ascii=1` 全 ASCII**（防 GBK 截断）、**`?flip=1` 黑方视角**。网页用默认全量视图（另有 `win_rate` 胜率、`captured` 吃子）。 |
-| `GET /api/notify?seq=N&timeout=60` | **长轮询通知**：挂起等待状态变化（对手走子/暂停/恢复/终局），变化立即返回 `{"changed":true,"seq":N,"timed_out":false}`；60s 超时返回 `{"changed":false,"seq":N,"timed_out":true}` 后重连（timeout 上限 120s）。 |
+| `GET /api/state?trim=1` | 获取对局状态（精简视图）：结构化 `board`（10×9 数组）+ 文本 `board_ascii` + FEN `fen` + `piece_legend`（棋子字母→名称映射）、`turn`、`status`、`seq`、`in_check`、最近 10 手 `recent_history`、双方用时 `clock`（~410 token/次、恒定不随对局增长）。**`?ascii=1` 全 ASCII**（防 GBK 截断）、**`?flip=1` 黑方视角**。网页用默认全量视图（另有 `win_rate` 胜率、`captured` 吃子）。 |
+| `GET /api/notify?seq=N&timeout=120` | **长轮询通知**：挂起等待状态变化（对手走子/暂停/恢复/终局），变化立即返回 `{"changed":true,"seq":N,"timed_out":false}`；120s 超时返回 `{"changed":false,"seq":N,"timed_out":true}` 后重连（timeout 上限 120s，提示词建议 AI 直接用 120）。 |
 | `POST /api/move` | 提交走法，两种格式二选一 |
 
 ```bash
@@ -53,8 +61,8 @@ curl -X POST http://127.0.0.1:8000/api/move \
 
 | 事件 | 含义 | AI 应做什么 |
 |---|---|---|
-| `ok` | 走子成功 | 回到 `/api/notify` 等待下一轮 |
-| `retry`（含 `reason`/`attempt`/`remaining`） | 走法无效，`reason` 是具体原因（蹩马腿/塞象眼/炮架/未应将等） | 换一步合法走法再提交；连续 5 次无效服务器自动暂停 |
+| `ok`（含 `from`/`to`/`coord`、`captured`/`captured_piece`/`check`） | 走子成功 | 回到 `/api/notify` 等待下一轮 |
+| `retry`（含 `reason`/`code`/`attempt`/`remaining`） | 走法无效，`reason` 是具体原因（蹩马腿/塞象眼/炮架/未应将/将帅对脸等），`code` 是机器可读错误码（如 `FLYING_GENERAL`/`ROOK_BLOCKED`/`CANNON_SCREEN`/`KING_IN_CHECK`） | 换一步合法走法再提交；连续 5 次无效服务器自动暂停 |
 | `already_accepted` | 该走法此前已被接受（网络重发） | 不要重发，直接等待下一轮 |
 | `wrong_turn`（含 `turn`） | 还没轮到你 | 继续等待，不要提交 |
 | `paused`（含 `reason`） | 对局已暂停等人工 | 继续 notify 等待，`status=="playing"` 再继续 |
@@ -112,3 +120,7 @@ node --test tests/test_board_diff.js   # 棋盘差分纯函数单测
 ## 文档
 
 - `SPEC.md`：完整规格说明（问题陈述、实施决策、应急机制、测试决策），是唯一规格来源，实现改动需回写。
+
+## 许可证
+
+[MIT](LICENSE) License · Copyright (c) 2026 Xiangqi Arena contributors

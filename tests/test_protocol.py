@@ -275,12 +275,14 @@ class TestAgentPrompt(unittest.TestCase):
     def test_prompt_covers_feedback_fixes(self):
         # 真实对局反馈的改进点：长轮询通知/Windows调用/黑方列号/不可达/具体原因/幂等
         p = render_agent_prompt("r", "http://127.0.0.1:8000")
-        for kw in ("/api/notify", "changed", "timeout=60", "timed_out", "seq",
-                   "连续 3 次超时", "从不斜吃", "直接用响应里的 seq",
-                   "trim=1", "ascii=1", "flip=1", "curl.exe",
-                   "Invoke-RestMethod", "服务器不可达", "己方右侧",
-                   "board_ascii", "board", "fen", "in_check", "recent_history",
-                   "already_accepted", "remaining"):
+        for kw in ("/api/notify", "changed", "timeout=120", "120 秒超时",
+                   "timed_out", "seq", "连续 3 次超时", "从不斜吃",
+                   "直接用响应里的 seq", "trim=1", "ascii=1", "flip=1",
+                   "curl.exe", "Invoke-RestMethod", "服务器不可达", "己方右侧",
+                   "board_ascii", "board", "fen", "piece_legend", "in_check",
+                   "recent_history", "already_accepted", "remaining",
+                   "captured_piece", "将帅对脸", "FLYING_GENERAL", "ROOK_BLOCKED",
+                   "h/i"):
             self.assertIn(kw, p)
 
     def test_base_url_is_dynamic(self):
@@ -474,6 +476,46 @@ class TestIllegalReasons(unittest.TestCase):
         self.assertEqual(ev["event"], "retry")
         self.assertIn("出九宫", ev["reason"])
 
+    def test_retry_event_has_code_structured(self):
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        loop = GameLoop(td.name)
+        ev = loop.submit_move("r", from_="e1", to_="c2")  # 帅出九宫（c2 空且不在宫内）
+        self.assertEqual(ev["event"], "retry")
+        self.assertIn("出九宫", ev["reason"])
+        self.assertEqual(ev["code"], "KING_PALACE")
+
+    def test_retry_event_has_code_text(self):
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        loop = GameLoop(td.name)
+        ev = loop.submit_move("r", text="h1-f2")  # 蹩马腿
+        self.assertEqual(ev["event"], "retry")
+        self.assertIn("蹩马腿", ev["reason"])
+        self.assertEqual(ev["code"], "HORSE_LEG")
+
+    def test_flying_general_retry_reason(self):
+        # 黑炮 e8 挡在 e 列；黑把炮平出 e 列 → 将帅对脸（专属原因，非"被将军"）
+        board = B(
+            "....k....",   # 9 黑将 (9,4)
+            ".........",   # 8
+            "....c....",   # 7 黑炮 (7,4)
+            ".........",
+            ".........",
+            ".........",
+            ".........",
+            ".........",
+            ".........",
+            "....K....",   # 0 红帅 (0,4)
+        )
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        loop = GameLoop(td.name, game=Game(board=board, turn="b"))
+        ev = loop.submit_move("b", text="e8-f8")
+        self.assertEqual(ev["event"], "retry")
+        self.assertIn("对脸", ev["reason"])
+        self.assertEqual(ev["code"], "FLYING_GENERAL")
+
 
 class TestFen(unittest.TestCase):
     """#3：/api/state 增加 FEN 结构化棋盘（与 board_ascii 并存）。"""
@@ -511,6 +553,30 @@ class TestAsciiMode(unittest.TestCase):
             self.assertLess(ord(ch), 128)
         self.assertIn("coord", st["recent_history"][0])
         self.assertNotIn("zh", st["recent_history"][0])
+
+
+class TestPieceLegend(unittest.TestCase):
+    """T04：/api/state 附 piece_legend（字母→名称，纯 ASCII，读盘对照用）。"""
+
+    def test_trim_and_full_view_have_legend(self):
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        loop = GameLoop(td.name)
+        for st in (loop.state_dict(), loop.state_dict(trim=True)):
+            legend = st["piece_legend"]
+            self.assertEqual(legend["R"], "red rook")
+            self.assertEqual(legend["H"], "red horse")
+            self.assertEqual(legend["c"], "black cannon")
+            self.assertEqual(legend["p"], "black pawn")
+
+    def test_legend_is_pure_ascii(self):
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        loop = GameLoop(td.name)
+        st = loop.state_dict(trim=True, ascii_only=True)
+        self.assertEqual(st["piece_legend"]["K"], "red king")
+        body = json.dumps(st, ensure_ascii=False)
+        self.assertTrue(all(ord(ch) < 128 for ch in body))
 
 
 class TestSideClock(unittest.TestCase):
@@ -572,6 +638,42 @@ class TestMoveResponse(unittest.TestCase):
         self.assertEqual(ev["to"], "e3")
         # 响应带最新 seq：走子后可直接发 notify，不必再拉 state
         self.assertEqual(ev["seq"], loop.state_dict(trim=True)["seq"])
+
+    def test_ok_event_has_coord_and_capture_info(self):
+        # 红车 a5 吃黑卒 a4 → ok 事件直接带 coord/吃子信息（AI 无需再拉 state 确认）
+        board = B(
+            "...k.....",   # (9,3) 黑王
+            ".........",
+            ".........",
+            ".........",
+            ".........",
+            "R........",   # (4,0) 红车
+            "p........",   # (3,0) 黑卒
+            ".........",
+            ".........",
+            "....K....",
+        )
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        loop = GameLoop(td.name, game=Game(board=board, turn="r"))
+        ev = loop.submit_move("r", text="a5-a4")
+        self.assertEqual(ev["event"], "ok")
+        self.assertEqual(ev["coord"], "a5-a4")
+        self.assertEqual(ev["from"], "a5")
+        self.assertEqual(ev["to"], "a4")
+        self.assertTrue(ev["captured"])
+        self.assertEqual(ev["captured_piece"], "p")
+        self.assertIn("check", ev)
+
+    def test_ok_event_coord_equals_history(self):
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        loop = GameLoop(td.name)
+        ev = loop.submit_move("r", text="h3-e3")
+        self.assertEqual(ev["event"], "ok")
+        self.assertEqual(ev["coord"], ev["from"] + "-" + ev["to"])
+        self.assertFalse(ev["captured"])
+        self.assertIsNone(ev["captured_piece"])
 
     def test_retry_event_has_remaining(self):
         td = tempfile.TemporaryDirectory()

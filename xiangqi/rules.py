@@ -23,6 +23,12 @@ PIECE_NAMES = {
     "k": "將", "a": "士", "e": "象", "h": "馬", "r": "車", "c": "砲", "p": "卒",
 }
 
+# 简体棋名（错误提示/路径描述用；与 PIECE_NAMES 的繁体展示名区分，提示语用简体更统一）
+_SIMPLE_NAMES = {
+    "K": "帅", "A": "仕", "E": "相", "H": "马", "R": "车", "C": "炮", "P": "兵",
+    "k": "将", "a": "士", "e": "象", "h": "马", "r": "车", "c": "炮", "p": "卒",
+}
+
 
 def color_of(piece):
     """返回棋子颜色 'r' 或 'b'。"""
@@ -105,6 +111,20 @@ class Board:
             1 for (r, c) in self._between(r1, c1, r2, c2)
             if self.grid[r][c] != EMPTY
         )
+
+    def _path_desc(self, r1, c1, r2, c2):
+        """对齐路径上各棋子的描述（供"被挡"提示），如 "b8 c（黑炮）、d8 R（红车）"。
+
+        无棋子时返回空串；未对齐返回空串。
+        """
+        items = []
+        for r, c in self._between(r1, c1, r2, c2):
+            p = self.grid[r][c]
+            if p != EMPTY:
+                color = "红" if p.isupper() else "黑"
+                items.append("%s%s %s（%s%s）"
+                             % ("abcdefghi"[c], r + 1, p, color, _SIMPLE_NAMES[p]))
+        return "、".join(items)
 
     # ---------------------------------------------------------------- 走法生成
 
@@ -328,78 +348,93 @@ class Board:
                 legal.append(m)
         return legal
 
-    def illegal_reason(self, color, move):
-        """给出一手非法走法的具体原因（供 retry 提示 / API 事件）。
+    def illegal_info(self, color, move):
+        """给出一手非法走法的具体原因与机器可读错误码。
 
+        返回 (reason, code)：reason 供 retry 提示 / API 事件展示，code 供客户端分支
+        （如 FLYING_GENERAL / KING_IN_CHECK / ROOK_BLOCKED / CANNON_SCREEN 等）。
         覆盖：坐标越界、无子、移动对方棋子、目标为己方子、帅出九宫、塞象眼、
-        蹩马腿、炮无炮架、兵未过河横走、兵后退、未应将/送将、车被挡等。
+        蹩马腿、炮无炮架、兵未过河横走、兵后退、未应将/送将、将帅对脸、车被挡等。
         """
         r1, c1, r2, c2 = move
         if not (0 <= r1 < self.ROWS and 0 <= c1 < self.COLS
                 and 0 <= r2 < self.ROWS and 0 <= c2 < self.COLS):
-            return "坐标越界（列 a~i、行 1~10）"
+            return "坐标越界（列 a~i、行 1~10）", "OUT_OF_BOUNDS"
         piece = self.grid[r1][c1]
         if piece == EMPTY:
-            return "该位置没有棋子"
+            return "该位置没有棋子", "NO_PIECE"
         if color_of(piece) != color:
-            return "不能移动对方棋子"
+            return "不能移动对方棋子", "OPPONENT_PIECE"
         target = self.grid[r2][c2]
         if target != EMPTY and color_of(target) == color:
-            return "目标格是己方棋子"
+            return "目标格是己方棋子", "TARGET_OWN_PIECE"
         # 走法规则本身成立，但走完送将/未应将（含将帅对脸）
         if (r1, c1, r2, c2) in self.all_pseudo_moves(color):
-            return "走完后己方将帅仍被将军（未应将或送将，含将帅对脸）"
+            nb = self.apply(move)
+            k = nb.find_king(color)
+            ek = nb.find_king(opponent(color))
+            # 将帅对脸：走后两将同列且中间无子 → 专属原因（与"被将军"区分）
+            if (k is not None and ek is not None and k[1] == ek[1]
+                    and nb._count_between(k[0], k[1], ek[0], ek[1]) == 0):
+                return "走完后将帅对脸（两将同列直视，中间无子，不得对脸）", "FLYING_GENERAL"
+            return "走完后己方将帅仍被将军（未应将或送将）", "KING_IN_CHECK"
         pt = piece.upper()
         if pt == "K":
             if not self.in_palace(r2, c2, color):
-                return "帅/将不能出九宫"
-            return "帅/将只能沿横竖方向走一格"
+                return "帅/将不能出九宫", "KING_PALACE"
+            return "帅/将只能沿横竖方向走一格", "KING_STEP"
         if pt == "A":
             if not self.in_palace(r2, c2, color):
-                return "仕/士不能出九宫"
-            return "仕/士只能沿九宫斜线走一格"
+                return "仕/士不能出九宫", "ADVISOR_PALACE"
+            return "仕/士只能沿九宫斜线走一格", "ADVISOR_STEP"
         if pt == "E":
             if (color == "r" and r2 > 4) or (color == "b" and r2 < 5):
-                return "相/象不能过河"
+                return "相/象不能过河", "ELEPHANT_RIVER"
             if abs(r2 - r1) != 2 or abs(c2 - c1) != 2:
-                return "相/象只能走田字（斜两格）"
+                return "相/象只能走田字（斜两格）", "ELEPHANT_STEP"
             lr, lc = (r1 + r2) // 2, (c1 + c2) // 2
             if self.grid[lr][lc] != EMPTY:
-                return "塞象眼，相/象不能飞"
+                return "塞象眼，相/象不能飞", "ELEPHANT_EYE"
         if pt == "H":
             if (abs(r2 - r1), abs(c2 - c1)) not in ((1, 2), (2, 1)):
-                return "马只能走日字"
+                return "马只能走日字", "HORSE_STEP"
             leg = ((r1 + r2) // 2, c1) if abs(r2 - r1) == 2 else (r1, (c1 + c2) // 2)
             if self.grid[leg[0]][leg[1]] != EMPTY:
-                return "蹩马腿，马不能跳"
+                return "蹩马腿，马不能跳", "HORSE_LEG"
         if pt == "C":
             if r1 != r2 and c1 != c2:
-                return "炮只能走直线"
+                return "炮只能走直线", "CANNON_LINE"
             cnt = self._count_between(r1, c1, r2, c2)
             if target == EMPTY:
                 if cnt != 0:
-                    return "炮不能越过棋子走（直线无子可走，吃子才隔炮架）"
+                    desc = self._path_desc(r1, c1, r2, c2)
+                    return "炮不能越过棋子走（路径上有 %s；直线无子可走，吃子才隔炮架）" % desc, "CANNON_PATH"
             else:
                 if cnt != 1:
-                    return "炮吃子必须且只能隔一个炮架（当前中间有 %d 个子）" % cnt
+                    return "炮吃子必须且只能隔一个炮架（当前中间有 %d 个子）" % cnt, "CANNON_SCREEN"
         if pt == "R":
             if r1 != r2 and c1 != c2:
-                return "车只能走直线"
+                return "车只能走直线", "ROOK_LINE"
             if self._count_between(r1, c1, r2, c2) != 0:
-                return "车被棋子挡住，不能越过"
+                desc = self._path_desc(r1, c1, r2, c2)
+                return "车被棋子挡住，不能越过（路径上有 %s）" % desc, "ROOK_BLOCKED"
         if pt == "P":
             forward_ok = (r2 == r1 + 1) if color == "r" else (r2 == r1 - 1)
             crossed = self.crossed_river(r1, color)
             if (color == "r" and r2 < r1) or (color == "b" and r2 > r1):
-                return "兵/卒不能后退"
+                return "兵/卒不能后退", "PAWN_BACK"
             if forward_ok:
                 pass
             elif r2 == r1 and abs(c2 - c1) == 1:
                 if not crossed:
-                    return "兵/卒未过河不能横走"
+                    return "兵/卒未过河不能横走", "PAWN_SIDEWAYS"
             else:
-                return "兵/卒每次只能走一格（向前或过河后横走）"
-        return "不符合该棋子的走法规则"
+                return "兵/卒每次只能走一格（向前或过河后横走）", "PAWN_STEP"
+        return "不符合该棋子的走法规则", "INVALID_MOVE"
+
+    def illegal_reason(self, color, move):
+        """给出一手非法走法的具体原因（供 retry 提示 / API 事件）。"""
+        return self.illegal_info(color, move)[0]
 
     # ---------------------------------------------------------------- 序列化
 

@@ -695,5 +695,103 @@ class TestAttackConsistency(unittest.TestCase):
                             "pos#%d cell(%d,%d) by %s" % (pos_no, r, c, bc))
 
 
+class TestIllegalInfo(unittest.TestCase):
+    """T04：illegal_info 返回 (reason, code)——将帅对脸/被将军区分、被挡附路径、错误码。"""
+
+    def test_flying_general_when_blocker_moves_off_file(self):
+        # 黑炮 e8 挡在 e 列（防对脸）；黑炮平出 e 列 → 走后将帅对脸（专属原因，非"被将军"）
+        b = B(
+            "....k....",   # 9 黑将 (9,4)
+            ".........",   # 8
+            "....c....",   # 7 黑炮 (7,4) 遮挡 e 列
+            ".........",   # 6
+            ".........",   # 5
+            ".........",   # 4
+            ".........",   # 3
+            ".........",   # 2
+            ".........",   # 1
+            "....K....",   # 0 红帅 (0,4)
+        )
+        reason, code = b.illegal_info("b", (7, 4, 7, 5))  # 炮 e8→f8 平出 e 列
+        self.assertIn("对脸", reason)
+        self.assertEqual(code, "FLYING_GENERAL")
+
+    def test_flying_general_king_moves_into_face(self):
+        # 两将同列无遮挡；红帅 e1→e2 仍对脸 → 专属原因
+        b = B(
+            "....k....",   # 9 黑将 (9,4)
+            ".........",   # 8
+            ".........",   # 7
+            ".........",   # 6
+            ".........",   # 5
+            ".........",   # 4
+            ".........",   # 3
+            ".........",   # 2
+            ".........",   # 1
+            "....K....",   # 0 红帅 (0,4)
+        )
+        reason, code = b.illegal_info("r", (0, 4, 1, 4))
+        self.assertIn("对脸", reason)
+        self.assertEqual(code, "FLYING_GENERAL")
+
+    def test_generic_check_kept_for_real_check(self):
+        # 黑车 e6 正将红帅；红走兵不应将 → 被将军（非对脸）
+        b = B(
+            "....k....",   # 9 黑将 (9,4)
+            ".........",   # 8
+            ".........",   # 7
+            ".........",   # 6
+            "....r....",   # 5 黑车 (5,4)（同时挡在 e 列，无对脸）
+            ".........",   # 4
+            "P........",   # 3 红兵 (3,0)
+            ".........",   # 2
+            ".........",   # 1
+            "....K....",   # 0 红帅 (0,4)
+        )
+        reason, code = b.illegal_info("r", (3, 0, 4, 0))
+        self.assertIn("仍被将军", reason)
+        self.assertEqual(code, "KING_IN_CHECK")
+
+    def test_rook_blocked_reason_lists_path_pieces(self):
+        # 初始局面：红车 a1→a5，路径 a4 有己方红兵 → 原因附路径格位
+        b = Board()
+        reason, code = b.illegal_info("r", (0, 0, 4, 0))
+        self.assertIn("路径上有", reason)
+        self.assertIn("a4", reason)
+        self.assertEqual(code, "ROOK_BLOCKED")
+
+    def test_cannon_move_blocked_reason_lists_path_pieces(self):
+        # 红炮 e6→e9（目标空），路径 e3 有黑卒 → 原因附路径格位
+        b = B(
+            "....k....",   # 9 黑将 (9,4)
+            ".........",   # 8
+            ".........",   # 7
+            ".........",   # 6
+            ".........",   # 5
+            "....C....",   # 4 红炮 (4,4)
+            ".........",   # 3
+            "....p....",   # 2 黑卒 (2,4)
+            ".........",   # 1 目标 (1,4) 空
+            "....K....",   # 0 红帅 (0,4)
+        )
+        reason, code = b.illegal_info("r", (4, 4, 1, 4))
+        self.assertIn("路径上有", reason)
+        self.assertIn("e3", reason)
+        self.assertEqual(code, "CANNON_PATH")
+
+    def test_codes_for_common_rules(self):
+        b = Board()
+        _, code = b.illegal_info("r", (0, 7, 1, 5))   # 蹩马腿
+        self.assertEqual(code, "HORSE_LEG")
+        _, code = b.illegal_info("r", (0, 4, 1, 2))   # 帅出九宫（c2 空且不在宫内）
+        self.assertEqual(code, "KING_PALACE")
+        _, code = b.illegal_info("r", (0, 4, 0, 10))  # 坐标越界
+        self.assertEqual(code, "OUT_OF_BOUNDS")
+        _, code = b.illegal_info("r", (5, 5, 6, 5))   # 该位置无子
+        self.assertEqual(code, "NO_PIECE")
+        _, code = b.illegal_info("r", (2, 1, 7, 1))   # 炮吃子无炮架
+        self.assertEqual(code, "CANNON_SCREEN")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -92,19 +92,22 @@ def _map_piece(color, ch):
 
 
 def _resolve_zh(board, color, piece, start_col, op, end_num):
-    """把中文记谱的（棋子、起路、动作、终点）解析为具体走法。"""
+    """把中文记谱的（棋子、起路、动作、终点）解析为具体走法。
+
+    返回 (move, reason, code)：move 或 (None, 具体原因, 错误码)。
+    """
     cands = [(r, c) for r in range(10) for c in range(9)
              if board.grid[r][c] == piece and c == start_col]
     if not cands:
-        return None, "该路没有对应的「%s」棋子" % PIECE_NAMES_RED.get(piece, piece)
+        return None, "该路没有对应的「%s」棋子" % PIECE_NAMES_RED.get(piece, piece), "NO_PIECE_ON_FILE"
     if len(cands) > 1:
-        return None, "该路有多个同型棋子，记谱有歧义，请改用坐标格式"
+        return None, "该路有多个同型棋子，记谱有歧义，请改用坐标格式", "AMBIGUOUS"
     r, c = cands[0]
 
     if op == "平":
         tc = _file_to_col(color, end_num)
         if tc == c:
-            return None, "平走目标路与起点相同"
+            return None, "平走目标路与起点相同", "BAD_FORMAT"
         tr, tc = r, tc
     else:
         sign = 1 if color == "r" else -1  # 进 的方向（红向行号增大，黑向减小）
@@ -120,22 +123,23 @@ def _resolve_zh(board, color, piece, start_col, op, end_num):
             else:  # A 仕/士
                 drowoff = 1 if dcol == 1 else None
             if drowoff is None:
-                return None, "「%s」按记谱走不到目标路" % PIECE_NAMES_RED.get(piece, piece)
+                return None, "「%s」按记谱走不到目标路" % PIECE_NAMES_RED.get(piece, piece), "BAD_FORMAT"
             tr = r + sign * drowoff
         else:
             if end_num == 0:
-                return None, "步数不能为 0"
+                return None, "步数不能为 0", "BAD_FORMAT"
             tr = r + sign * end_num
             tc = c
     if not board.in_bounds(tr, tc):
-        return None, "目标越界"
-    return (r, c, tr, tc), None
+        return None, "目标越界", "OUT_OF_BOUNDS"
+    return (r, c, tr, tc), None, None
 
 
 def parse_move(board, color, text):
     """从回复文本中提取一步走法。
 
-    返回 (move, None) 或 (None, reason)。文本可含前后缀（如"我的走法：炮二平五"）。
+    返回 (move, None, None) 或 (None, reason, code)：reason 人类可读、code 机器可读。
+    文本可含前后缀（如"我的走法：炮二平五"）。
 
     容错关键：扫描**全部**候选走法，取第一个**合法**者——防止重试提示消息里
     残留的旧坐标遮蔽 AI 后续给出的合法走法（S1 修复）。
@@ -145,36 +149,37 @@ def parse_move(board, color, text):
     for m in _COORD_RE.finditer(text):
         move = (int(m.group(2)) - 1, ord(m.group(1).lower()) - ord("a"),
                 int(m.group(4)) - 1, ord(m.group(3).lower()) - ord("a"))
-        ok, reason = _check_legal(board, color, move)
+        ok, reason, code = _check_legal(board, color, move)
         if ok:
-            return move, None
-        failures.append(reason)
+            return move, None, None
+        failures.append((reason, code))
     # 中文记谱候选
     for m in _ZH_RE.finditer(text):
         piece = _map_piece(color, m.group(1))
         s = _cn_digit(m.group(2))
         e = _cn_digit(m.group(4))
         if piece is None:
-            failures.append("棋子名无法识别")
+            failures.append(("棋子名无法识别", "BAD_FORMAT"))
             continue
         if s is None or e is None:
-            failures.append("数字无法识别")
+            failures.append(("数字无法识别", "BAD_FORMAT"))
             continue
-        move, reason = _resolve_zh(board, color, piece, _file_to_col(color, s),
-                                   m.group(3), e)
+        move, reason, code = _resolve_zh(board, color, piece, _file_to_col(color, s),
+                                         m.group(3), e)
         if move is None:
-            failures.append(reason)
+            failures.append((reason, code))
             continue
-        ok, reason = _check_legal(board, color, move)
+        ok, reason, code = _check_legal(board, color, move)
         if ok:
-            return move, None
-        failures.append(reason)
+            return move, None, None
+        failures.append((reason, code))
     if failures:
-        return None, failures[0]
-    return None, "无法从回复中识别出走法（请用坐标或中文记谱）"
+        return None, failures[0][0], failures[0][1]
+    return None, "无法从回复中识别出走法（请用坐标或中文记谱）", "BAD_FORMAT"
 
 
 def _check_legal(board, color, move):
     if move not in board.legal_moves(color):
-        return False, board.illegal_reason(color, move)
-    return True, None
+        reason, code = board.illegal_info(color, move)
+        return False, reason, code
+    return True, None, None

@@ -11,11 +11,12 @@ from .rules import Board, opponent, color_of, EMPTY
 
 
 class InvalidMove(ValueError):
-    """走法不合法。reason 为人类可读原因（提示词重试用）。"""
+    """走法不合法。reason 为人类可读原因（提示词重试用），code 为机器可读错误码。"""
 
-    def __init__(self, move, reason):
+    def __init__(self, move, reason, code=None):
         self.move = move
         self.reason = reason
+        self.code = code
         super().__init__("非法走法 %s: %s" % (move, reason))
 
 
@@ -79,7 +80,8 @@ class Game:
             raise InvalidMove(move, "棋局已终")
         legal = self.board.legal_moves(self.turn)
         if move not in legal:
-            raise InvalidMove(move, self._illegal_reason(move))
+            reason, code = self.board.illegal_info(self.turn, move)
+            raise InvalidMove(move, reason, code)
 
         r1, c1, r2, c2 = move
         captured_piece = self.board.grid[r2][c2]
@@ -106,10 +108,6 @@ class Game:
 
         self._adjudicate()
         return self
-
-    def _illegal_reason(self, move):
-        """为非法走法给出人类可读的具体原因（T03 重试提示词要用）。"""
-        return self.board.illegal_reason(self.turn, move)
 
     # ---------------------------------------------------------------- 终局判定
 

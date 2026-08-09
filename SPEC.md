@@ -97,16 +97,16 @@ xiangqi-arena/
 ### 4.3 HTTP API 协议（唯一外部 seam）
 - `GET /api/state`：对局状态 JSON，两个视图，均含 `seq`（状态序号，长轮询用）与 `clock`（双方累计用时秒数）：
   - **全量视图**（默认，网页用）：`board`（10×9 二维数组）、`turn`、`status`、`result`/`reason`、全量 `history`、`retry_counts`、`pause_reason`、`agent_prompts`、对局计时与 `log_seq`、`win_rate`（观战胜率，和为 100）、`captured`（各侧吃到的对方棋子码）。
-  - **精简视图**（`?trim=1`，agent 用）：`status`/`turn`/`result`/`pause_reason`/`retry_counts`/`seq`/`clock`、`board`（10×9 结构化二维数组，防肉眼读盘错位）、`board_ascii`（带行列坐标的文本棋盘）、`fen`（FEN 结构化棋盘，行 10→1、红大写黑小写、轮到方 w=红/b=黑）、`in_check`、`recent_history`（最近 10 手）。**载荷恒定不随对局增长**（~410 token/次）。
+  - **精简视图**（`?trim=1`，agent 用）：`status`/`turn`/`result`/`pause_reason`/`retry_counts`/`seq`/`clock`、`board`（10×9 结构化二维数组，防肉眼读盘错位）、`board_ascii`（带行列坐标的文本棋盘）、`fen`（FEN 结构化棋盘，行 10→1、红大写黑小写、轮到方 w=红/b=黑）、`piece_legend`（棋子字母→名称映射，纯 ASCII，读盘对照用）、`in_check`、`recent_history`（最近 10 手）。**载荷恒定不随对局增长**（~410 token/次）。
   - `?ascii=1`：recent_history 去掉中文 `zh` 只回坐标，全载荷纯 ASCII（防 GBK 截断）。`?flip=1`：board/board_ascii/fen 按黑方视角（行列镜像）输出。
-- `GET /api/notify?seq=N&timeout=60`：**长轮询**（timeout 上限 120）。seq 已变化 → 立即返回 `{"changed":true,"seq":N,"timed_out":false}`；否则挂起等待状态变化（对手走子/暂停/恢复/终局）或超时 → 超时返回 `{"changed":false,"seq":N,"timed_out":true}`，AI 据此区分"超时"与"断连"并重连，不再固定轮询。
+- `GET /api/notify?seq=N&timeout=120`：**长轮询**（timeout 上限 120，参赛提示词建议 AI 直接用 120 秒减少重发）。seq 已变化 → 立即返回 `{"changed":true,"seq":N,"timed_out":false}`；否则挂起等待状态变化（对手走子/暂停/恢复/终局）或超时 → 超时返回 `{"changed":false,"seq":N,"timed_out":true}`，AI 据此区分"超时"与"断连"并重连，不再固定轮询。
 - `GET /api/pgn` / `GET /api/game`：全谱导出（PGN 文本 / JSON 全谱 + 当前 FEN + 双方用时）。
 - `POST /api/move`：提交走法，请求体 JSON 二选一：
   - 文本：`{"side": "r", "text": "c2-c6"}`（坐标或中文记谱）；
   - 结构化：`{"side": "r", "from": "c2", "to": "c6"}`（起点/终点坐标，列 a~i、行 1~10，如 `h10`）。
   - `side` 缺省 = 按当前轮次处理（网页手动输入兼容）。
-- 响应事件：`ok`（含 `move` 数组 `[r1,c1,r2,c2]`、`from`/`to` 坐标串）/ `retry(reason, attempt, remaining)` / `already_accepted`（网络重发本人最近一手，幂等提示）/ `wrong_turn(turn)` / `paused(reason)` / `over(result)`。**每个事件都带最新 `seq`**（走子成功后可直接用它发起 notify，省一次 state 拉取）。
-- **非法走法返回具体原因**：坐标越界/无子/移动对方棋子/目标为己方子/帅出九宫/塞象眼/蹩马腿/炮无炮架/兵未过河横走/兵后退/未应将送将/车被挡等（`Board.illegal_reason`），text 与结构化两条路径一致。
+- 响应事件：`ok`（含 `move` 数组 `[r1,c1,r2,c2]`——内部 0 基 [row,col,row,col]、`from`/`to`/`coord` 坐标串、`captured`/`captured_piece` 吃子信息、`check` 将军标记）/ `retry(reason, code, attempt, remaining)`（`code` 为机器可读错误码）/ `already_accepted`（网络重发本人最近一手，幂等提示）/ `wrong_turn(turn)` / `paused(reason)` / `over(result)`。**每个事件都带最新 `seq`**（走子成功后可直接用它发起 notify，省一次 state 拉取）。
+- **非法走法返回具体原因与错误码**：坐标越界/无子/移动对方棋子/目标为己方子/帅出九宫/塞象眼/蹩马腿/炮无炮架/兵未过河横走/兵后退/未应将送将/**将帅对脸（与被将军区分）**/车被挡（附路径棋子格位）等（`Board.illegal_info` 返回 `(reason, code)`，code 如 `FLYING_GENERAL`/`ROOK_BLOCKED`/`CANNON_SCREEN`/`KING_IN_CHECK`），text 与结构化两条路径一致。
 - **服务器对 AI 的反馈全部通过响应事件与 /api/state 返回**：agent 区分「轮到我 / 不是我 / 暂停中 / 已终局」四种状态，不会盲目重复提交。
 - 解析格式（容错）：中文记谱（红汉字/黑数字）、坐标 `c2-c6`/`c2c6`/`C2-C6`（含吃子标注变体），从回复中提取**第一个**合法 token。
 - 结构化 from/to 需是当前局面的合法着法；重复提交近期已落子着法不消耗重试次数（防呆）。
@@ -116,13 +116,13 @@ xiangqi-arena/
 1. 身份：你是红方/黑方，中国象棋对局，任务是一直参赛到终局。
 2. 比赛规则：**必须依靠自身棋力参赛，严禁编写/调用脚本、程序或外部引擎自动走棋**——本局是正式棋力比赛。
 3. 服务器地址：`base_url` 由启动参数（--host/--port）动态拼入，项目换端口重启后自动更新，不让 AI 自行猜测。
-4. 对局循环：**事件驱动（长轮询）**——`GET /api/state?trim=1` 拿初始状态与 `seq` → `GET /api/notify?seq=N&timeout=60` 挂起等待 → 变化（changed=true）才再取 state；超时（timed_out=true）立即重连，连续 3 次超时主动复核一次 state；空响应/连接异常重发即可。不再固定轮询。
-5. 棋盘表示：`board`（10×9 结构化二维数组）+ `board_ascii`（文本棋盘）+ `fen`（FEN）三种并存；`?ascii=1` 全 ASCII 兜底、`?flip=1` 黑方视角。
+4. 对局循环：**事件驱动（长轮询）**——`GET /api/state?trim=1` 拿初始状态与 `seq` → `GET /api/notify?seq=N&timeout=120` 挂起等待（上限 120，减少重发）→ 变化（changed=true）才再取 state；超时（timed_out=true）立即重连，连续 3 次超时主动复核一次 state；空响应/连接异常重发即可。不再固定轮询。
+5. 棋盘表示：`board`（10×9 结构化二维数组）+ `board_ascii`（文本棋盘）+ `fen`（FEN）+ `piece_legend`（字母→名称映射）并存；`?ascii=1` 全 ASCII 兜底、`?flip=1` 黑方视角。
 6. 走子：`POST /api/move`，结构化 from/to（推荐）或 text（坐标/中文记谱），附 side。
-7. 响应事件表：ok/retry（含 remaining）/already_accepted/wrong_turn/paused/over 各自的处理方式，**每个事件带最新 seq**（成功后直接用响应 seq 发 notify，省一次 state 拉取）；重试上限 5 次、暂停等待恢复、终局停止。
+7. 响应事件表：ok（含 from/to/coord 坐标串与 captured/captured_piece 吃子信息、check 将军标记）/retry（含 reason 与机器可读 code）/already_accepted/wrong_turn/paused/over 各自的处理方式，**每个事件带最新 seq**（成功后直接用响应 seq 发 notify，省一次 state 拉取）；重试上限 5 次、暂停等待恢复、终局停止。
 8. **服务器不可达**：重试 3 次仍失败 → 停止并报告，绝不盲目重发走法；重启后重新 notify 从 status 判断续局。
 9. **Windows/PowerShell 调用注意**：用 `curl.exe`（避开 PS 别名）、JSON 用 `Invoke-RestMethod` 或 UTF-8 临时文件（避开转义与 GBK 截断）。
-10. 规则提示：**兵卒铁律（直走直吃、过河后横走横吃、从不斜吃、不能后退）**、蹩马腿/塞象眼/炮架/应将等；**中文记谱列号从己方右侧数起**（红方汉字、黑方阿拉伯数字）。
+10. 规则提示：**兵卒铁律（直走直吃、过河后横走横吃、从不斜吃、不能后退）**、蹩马腿/塞象眼/炮架/应将等；**中文记谱列号从己方右侧数起**（红方汉字、黑方阿拉伯数字）；**读盘核对**（提交前逐格核对坐标，h/i 相邻列与第 10 行易混；炮隔子吃子先确认目标格是对方棋子）。
 - 提示词**不含任何文件读写指令**（无 `>>` 追加、无编码警告、无绝对路径）——彻底消除旧文件协议的不可靠环节。
 
 ### 4.5 服务器状态与恢复

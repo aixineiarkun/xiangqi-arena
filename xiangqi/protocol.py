@@ -22,6 +22,14 @@ from .eval import win_rate, captured_stats
 
 DEFAULT_BASE_URL = "http://127.0.0.1:8000"
 
+# 棋子字母 → 名称映射（纯 ASCII：?ascii=1 时载荷仍全 ASCII，且对 AI 读盘无编码负担）
+PIECE_LEGEND = {
+    "K": "red king", "A": "red advisor", "E": "red elephant",
+    "H": "red horse", "R": "red rook", "C": "red cannon", "P": "red pawn",
+    "k": "black king", "a": "black advisor", "e": "black elephant",
+    "h": "black horse", "r": "black rook", "c": "black cannon", "p": "black pawn",
+}
+
 
 # ---------------------------------------------------------------- 参赛提示词（API 协议）
 
@@ -55,9 +63,9 @@ def render_agent_prompt(side, base_url):
 
 【对局循环】不用轮询，改用"等待通知"（长连接，服务器有变化立即唤醒你）：
 1. 先 GET {base_url}/api/state?trim=1 拿初始状态（里面含 "seq"）。
-2. 然后 GET {base_url}/api/notify?side={side}&seq=<你上次拿到的seq>&timeout=60 —— 请求会一直挂起：
+2. 然后 GET {base_url}/api/notify?side={side}&seq=<你上次拿到的seq>&timeout=120 —— 请求会一直挂起（服务器支持 timeout 上限 120 秒，用它减少重发）：
    - 返回 {{"changed": true, "seq": N}}：局面有变化（对手走子/暂停/恢复/终局），立刻再 GET /api/state?trim=1 看新状态；
-   - 60 秒超时返回 {{"changed": false, "seq": N, "timed_out": true}}：立即重新发起 notify 继续等（不要反复请求 /api/state）；连续 3 次超时后，主动 GET 一次 /api/state 复核（防漏变化）。
+   - 120 秒超时返回 {{"changed": false, "seq": N, "timed_out": true}}：立即重新发起 notify 继续等（不要反复请求 /api/state）；连续 3 次超时后，主动 GET 一次 /api/state 复核（防漏变化）。
    - 若 notify 返回空响应或连接异常：重发一次即可，不要当作状态变化处理。
 3. 只有 "status" == "playing" 且 "turn" == 你的方（"{side}"）时才走棋；其余情况回到第 2 步等待。
 
@@ -68,6 +76,7 @@ def render_agent_prompt(side, base_url):
 - "board_ascii"： 带行列坐标的文本棋盘。左侧列标 a~i（a 在最左），右侧行号 1~10（第 1 行是红方底线）。{case_hint}。"." 表示空位。
 - "board"： 10×9 二维数组（第 0 行=第 1 路=红方底线，红大写黑小写；?flip=1 时按黑方视角镜像），与 board_ascii 同一局面，供精确读盘。
 - "fen"： FEN 格式棋盘（行 10→1，红大写黑小写，轮到方 w=红/b=黑，后接半回合数与回合数）
+- "piece_legend"： 棋子字母→名称映射（如 "R": "red rook"、"c": "black cannon"，纯 ASCII），读盘对照用
 - "in_check"： 当前轮到方是否被将军（true 时必须应将）
 - "recent_history"： 最近 10 手（每手含 "side"/"zh" 中文记谱/"coord" 坐标）
 - "clock"： 红黑双方累计用时（秒）
@@ -93,8 +102,8 @@ Windows 编码注意：若 recent_history 的中文出现乱码（GBK 解码问�
 - 编码：PowerShell 默认按本地代码页（GBK）解码输出，可能截断中文导致 JSON 解析失败；用 Invoke-RestMethod（原生解析 JSON）可避开。
 
 【处理响应】POST /api/move 返回事件（每个事件都带最新 "seq"；走子成功后直接用响应里的 seq 发起 notify，不必再拉一次 /api/state）：
-- {{"event": "ok"}}： 走子成功，回到对局循环等待下一轮（notify）。
-- {{"event": "retry", "reason", "attempt", "remaining"}}： 走子无效（reason 会说明具体原因，如蹩马腿/塞象眼/炮架/未应将等）。想一步新的合法走法再提交；不要重复刚才的走法。remaining 是剩余重试次数，连续 5 次无效服务器会暂停对局等待人工。
+- {{"event": "ok", "from", "to", "coord", "captured", "captured_piece", "check"}}： 走子成功。from/to/coord 是坐标字符串；captured/captured_piece 标明是否吃子、吃了什么子（无吃子为 false/null），check 标明是否将军。响应里的 "move" 数组是内部 0 基 [row,col,row,col]，请直接用 from/to/coord 字符串，不要按数组解读。回到对局循环等待下一轮（notify）。
+- {{"event": "retry", "reason", "code", "attempt", "remaining"}}： 走子无效。reason 是具体原因（如蹩马腿/塞象眼/炮架/未应将/将帅对脸等），code 是机器可读错误码（如 FLYING_GENERAL/ROOK_BLOCKED/CANNON_SCREEN/KING_IN_CHECK），可用它分支处理。想一步新的合法走法再提交；不要重复刚才的走法。remaining 是剩余重试次数，连续 5 次无效后仍无效（第 6 次）服务器会暂停对局等待人工。
 - {{"event": "already_accepted", "zh", "coord"}}： 你刚才提交的走法此前已被接受（网络重发）。直接回到对局循环等待下一轮，不要重发。
 - {{"event": "wrong_turn", "turn"}}： 还没轮到你。回到对局循环继续等待，不要提交。
 - {{"event": "paused", "reason"}}： 对局已暂停（等待人工介入）。继续 notify 等待，直到 status 变为 "playing" 再继续。
@@ -105,6 +114,7 @@ Windows 编码注意：若 recent_history 的中文出现乱码（GBK 解码问�
 【规则提示】你是{color}方，棋子在{half}。
 铁律：兵/卒【直走直吃，过河后可横走横吃，从不斜吃，不能后退】；车走直线、炮隔子吃（须炮架）、马走日字（蹩马腿不能跳）、相/象走田字（塞象眼不能飞）、仕/帅不出九宫；被将军必须应将（in_check 为 true 时尤其注意）。
 中文记谱时，红方/黑方的列号都从【己方右侧】数起：红方用汉字数字（一~九），黑方用阿拉伯数字（1~9）。
+读盘核对：提交走法前对照 board_ascii/board 逐格核对坐标（列 a~i、行 1~10），h/i 相邻列与第 10 行最易看混；炮隔子吃子前确认目标格是对方棋子（隔 1 子且落点有对方子 = 合法吃子）。
 
 【何时停止】status 变为 "over" 后立即停止并简短总结。终局之前绝不退出、绝不停止循环。"""
 
@@ -214,7 +224,7 @@ class GameLoop:
         if self.game.is_over():
             return {"event": "over", "result": self.game.result_text()}
 
-        move, reason = self._parse_move_input(text, from_, to_)
+        move, reason, code = self._parse_move_input(text, from_, to_)
         if move is None:
             # 防呆（S1 补丁）：提交的是近期已落子着法的重复（例如 AI 反复提交
             # 同一步）→ 不消耗重试次数，也不回显文本，直接忽略并在响应里提示。
@@ -222,13 +232,13 @@ class GameLoop:
             if self._is_stale_duplicate(side, text, move_hint):
                 self.log("%s 忽略重复提交（与近期着法相同）"
                          % ("红" if side == "r" else "黑"))
-                return {"event": "retry", "reason": reason,
+                return {"event": "retry", "reason": reason, "code": code,
                         "attempt": self.retry_counts[side]}
-            return self._invalid(side, reason)
+            return self._invalid(side, reason, code)
         try:
             self.game.apply(move)
         except InvalidMove as e:
-            return self._invalid(side, e.reason)
+            return self._invalid(side, e.reason, e.code)
 
         self.retry_counts[side] = 0
         entry = self._format_entry(self.game.history[-1])
@@ -241,14 +251,15 @@ class GameLoop:
         self.save_state()
         self.change_seq += 1  # 长轮询通知：局面已变化
 
+        # 成功事件附带坐标串与吃子/将军信息（AI 据此直接确认落子，无需再拉 state）
+        base = {"move": move, "from": self._sq_str(move[0], move[1]),
+                "to": self._sq_str(move[2], move[3]),
+                "coord": entry["coord"], "captured": entry["captured"],
+                "captured_piece": entry["captured_piece"], "check": entry["check"]}
         if self.game.is_over():
             self.log("终局：" + self.game.result_text())
-            return {"event": "over", "move": move, "result": self.game.result_text(),
-                    "from": self._sq_str(move[0], move[1]),
-                    "to": self._sq_str(move[2], move[3])}
-        return {"event": "ok", "move": move,
-                "from": self._sq_str(move[0], move[1]),
-                "to": self._sq_str(move[2], move[3])}
+            return {"event": "over", "result": self.game.result_text(), **base}
+        return {"event": "ok", **base}
 
     @staticmethod
     def _sq_str(r, c):
@@ -278,25 +289,29 @@ class GameLoop:
                 "zh": last["zh"], "coord": last["coord"]}
 
     def _parse_move_input(self, text, from_, to_):
-        """把提交内容解析为一步合法走法，返回 (move, None) 或 (None, reason)。"""
+        """把提交内容解析为一步合法走法，返回 (move, None, None) 或 (None, reason, code)。"""
         if from_ is not None or to_ is not None:
             return self._parse_structured(from_, to_)
         text = (text or "").strip()
         if not text:
-            return None, "未收到走法（text 与 from/to 至少提供其一）"
+            return None, "未收到走法（text 与 from/to 至少提供其一）", "MISSING_MOVE"
         return parse_move(self.game.board, self.game.turn, text)
 
     def _parse_structured(self, from_, to_):
-        """结构化坐标（"c2"/"c6"）→ 合法走法元组，失败返回 (None, 具体原因)。"""
+        """结构化坐标（"c2"/"c6"）→ 合法走法元组，失败返回 (None, 具体原因, 错误码)。"""
         try:
             r1, c1 = self._parse_square(from_)
             r2, c2 = self._parse_square(to_)
         except ValueError as e:
-            return None, str(e)
+            # 坐标格式 vs 越界：分两种码，便于客户端区分
+            msg = str(e)
+            code = "OUT_OF_BOUNDS" if "越界" in msg else "BAD_FORMAT"
+            return None, msg, code
         move = (r1, c1, r2, c2)
         if move not in self.game.board.legal_moves(self.game.turn):
-            return None, self.game.board.illegal_reason(self.game.turn, move)
-        return move, None
+            reason, code = self.game.board.illegal_info(self.game.turn, move)
+            return None, reason, code
+        return move, None, None
 
     @staticmethod
     def _parse_square(sq):
@@ -342,7 +357,7 @@ class GameLoop:
                 return True
         return False
 
-    def _invalid(self, side, reason):
+    def _invalid(self, side, reason, code=None):
         self.retry_counts[side] += 1
         if self.retry_counts[side] > self.retry_limit:
             self.paused = True
@@ -356,7 +371,8 @@ class GameLoop:
         self.log("%s 走法无效：%s（第%d次重试）"
                  % ("红" if side == "r" else "黑", reason, self.retry_counts[side]))
         self.change_seq += 1
-        return {"event": "retry", "reason": reason, "attempt": self.retry_counts[side],
+        return {"event": "retry", "reason": reason, "code": code,
+                "attempt": self.retry_counts[side],
                 "remaining": max(0, self.retry_limit - self.retry_counts[side])}
 
     def pause(self, reason="用户手动暂停"):
@@ -408,6 +424,7 @@ class GameLoop:
             "pause_reason": self.pause_reason,
             "seq": self.change_seq,          # 长轮询通知用
             "clock": self._side_clock(),     # 双方累计用时（秒）
+            "piece_legend": PIECE_LEGEND,    # 棋子字母→名称映射（纯 ASCII）
         }
         if trim:
             board = self.game.board.mirror() if flip else self.game.board

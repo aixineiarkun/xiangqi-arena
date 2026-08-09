@@ -8,3 +8,4 @@ server_test.log
 listing_tmp.html
 *.log
 monitor.log
+.pytest_cache/
