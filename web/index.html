@@ -26,6 +26,9 @@
   <aside class="side" id="side-r">
     <h2><span class="dot red"></span>红方</h2>
     <div id="status-r" class="ai-status">等待…</div>
+    <div class="winrate"><span class="wr-num" id="wr-r"></span>
+      <div class="wr-bar"><div class="wr-fill" id="wr-fill-r"></div></div></div>
+    <div class="side-clock" id="clock-r">用时 00:00</div>
     <div class="prompt-box">
       <div class="prompt-head">
         <button class="collapse-btn" onclick="togglePrompt('r')" title="折叠/展开">收起</button>
@@ -37,6 +40,8 @@
       </div>
       <pre id="prompt-r"></pre>
     </div>
+    <div class="captured"><span class="cap-label">吃子</span>
+      <div class="captured-tray" id="captured-tray-r"></div></div>
     <div class="retry-hint" id="retry-r"></div>
   </aside>
 
@@ -76,6 +81,9 @@
   <aside class="side" id="side-b">
     <h2><span class="dot black"></span>黑方</h2>
     <div id="status-b" class="ai-status">等待…</div>
+    <div class="winrate"><span class="wr-num" id="wr-b"></span>
+      <div class="wr-bar"><div class="wr-fill" id="wr-fill-b"></div></div></div>
+    <div class="side-clock" id="clock-b">用时 00:00</div>
     <div class="prompt-box">
       <div class="prompt-head">
         <button class="collapse-btn" onclick="togglePrompt('b')" title="折叠/展开">收起</button>
@@ -87,6 +95,8 @@
       </div>
       <pre id="prompt-b"></pre>
     </div>
+    <div class="captured"><span class="cap-label">吃子</span>
+      <div class="captured-tray" id="captured-tray-b"></div></div>
     <div class="retry-hint" id="retry-b"></div>
   </aside>
 </main>

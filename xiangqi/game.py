@@ -108,21 +108,8 @@ class Game:
         return self
 
     def _illegal_reason(self, move):
-        """为非法走法给出人类可读原因（T03 重试提示词要用）。"""
-        r1, c1, r2, c2 = move
-        if not (0 <= r1 < 10 and 0 <= c1 < 9 and 0 <= r2 < 10 and 0 <= c2 < 9):
-            return "坐标越界"
-        piece = self.board.grid[r1][c1]
-        if piece == EMPTY:
-            return "该位置没有棋子"
-        if color_of(piece) != self.turn:
-            return "不能移动对方棋子"
-        target = self.board.grid[r2][c2]
-        if target != EMPTY and color_of(target) != self.turn:
-            return "目标格是己方棋子"
-        if (r1, c1, r2, c2) in self.board.all_pseudo_moves(self.turn):
-            return "走完后己方将帅仍被将军（含将帅对脸）"
-        return "不符合该棋子的走法规则"
+        """为非法走法给出人类可读的具体原因（T03 重试提示词要用）。"""
+        return self.board.illegal_reason(self.turn, move)
 
     # ---------------------------------------------------------------- 终局判定
 

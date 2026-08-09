@@ -232,6 +232,7 @@ function renderState(st) {
   };
   sideState("r");
   sideState("b");
+  renderSideExtras(st);  // 胜率条 / 双方用时 / 吃子区
 
   // 提示词（参赛提示词：发给 AI 的完整指令）
   for (const s of ["r", "b"]) {
@@ -276,6 +277,50 @@ function renderState(st) {
     pb.classList.add("hidden");
   }
   lastState = st;
+}
+
+/* 侧面板附加信息：胜率条 / 双方用时 / 吃子区。
+ * 吃子区用与 pieceEl 相同的素材命名规则渲染小图标，但不用 .piece class
+ * （那是棋盘绝对定位样式）；tray 用 dataset.sig 做增量，避免每帧重建闪烁。 */
+const capSig = {};
+function fmtTime(sec) {
+  const mm = String(Math.floor(sec / 60)).padStart(2, "0");
+  const ss = String(sec % 60).padStart(2, "0");
+  return mm + ":" + ss;
+}
+function capturedImg(p) {
+  const img = document.createElement("img");
+  img.className = "cap-img";
+  img.src = `/assets/pieces/${p === p.toUpperCase() ? "r" : "b"}${p.toUpperCase()}.svg`;
+  img.alt = NAMES[p] || p;
+  img.title = NAMES[p] || p;
+  return img;
+}
+function renderSideExtras(st) {
+  for (const s of ["r", "b"]) {
+    // 胜率
+    const wr = st.win_rate && st.win_rate[s];
+    const numEl = document.getElementById("wr-" + s);
+    const fillEl = document.getElementById("wr-fill-" + s);
+    if (numEl && wr != null) {
+      numEl.textContent = "胜率 " + wr + "%";
+      if (fillEl) fillEl.style.width = wr + "%";
+    }
+    // 双方用时
+    const clk = st.clock && st.clock[s];
+    const clkEl = document.getElementById("clock-" + s);
+    if (clkEl && clk != null) clkEl.textContent = "用时 " + fmtTime(Math.floor(clk));
+    // 吃子（增量渲染：仅当列表变化时重建）
+    const tray = document.getElementById("captured-tray-" + s);
+    if (!tray) continue;
+    const list = (st.captured && st.captured[s]) || [];
+    const sig = list.join(",");
+    if (tray.dataset.sig === sig) continue;
+    tray.dataset.sig = sig;
+    tray.textContent = "";
+    if (!list.length) tray.textContent = "（无）";
+    for (const p of list) tray.appendChild(capturedImg(p));
+  }
 }
 
 /* ---------------- 轮询 ---------------- */

@@ -176,5 +176,5 @@ def parse_move(board, color, text):
 
 def _check_legal(board, color, move):
     if move not in board.legal_moves(color):
-        return False, "该走法不合法（不是当前局面的合法着法）"
+        return False, board.illegal_reason(color, move)
     return True, None

@@ -62,7 +62,7 @@ class TestParseCoordinate(unittest.TestCase):
         g = self._game()
         move, reason = parse_move(g.board, "r", "a1-a1")
         self.assertIsNone(move)
-        self.assertIn("不合法", reason)
+        self.assertIn("己方棋子", reason)  # 具体原因（起点=终点，目标格是己方棋子）
 
     def test_first_legal_wins_over_earlier_illegal(self):
         # S1 回归：重试消息里残留的非法坐标不应遮蔽后续合法走法
@@ -94,7 +94,7 @@ class TestParseZh(unittest.TestCase):
         g = Game()
         move, reason = parse_move(g.board, "r", "车一进五")  # 车一进五走不到（被挡）
         self.assertIsNone(move)
-        self.assertIn("不合法", reason)
+        self.assertIn("挡住", reason)  # 具体原因（车被棋子挡住）
 
     def test_unparseable(self):
         g = Game()

@@ -328,6 +328,79 @@ class Board:
                 legal.append(m)
         return legal
 
+    def illegal_reason(self, color, move):
+        """给出一手非法走法的具体原因（供 retry 提示 / API 事件）。
+
+        覆盖：坐标越界、无子、移动对方棋子、目标为己方子、帅出九宫、塞象眼、
+        蹩马腿、炮无炮架、兵未过河横走、兵后退、未应将/送将、车被挡等。
+        """
+        r1, c1, r2, c2 = move
+        if not (0 <= r1 < self.ROWS and 0 <= c1 < self.COLS
+                and 0 <= r2 < self.ROWS and 0 <= c2 < self.COLS):
+            return "坐标越界（列 a~i、行 1~10）"
+        piece = self.grid[r1][c1]
+        if piece == EMPTY:
+            return "该位置没有棋子"
+        if color_of(piece) != color:
+            return "不能移动对方棋子"
+        target = self.grid[r2][c2]
+        if target != EMPTY and color_of(target) == color:
+            return "目标格是己方棋子"
+        # 走法规则本身成立，但走完送将/未应将（含将帅对脸）
+        if (r1, c1, r2, c2) in self.all_pseudo_moves(color):
+            return "走完后己方将帅仍被将军（未应将或送将，含将帅对脸）"
+        pt = piece.upper()
+        if pt == "K":
+            if not self.in_palace(r2, c2, color):
+                return "帅/将不能出九宫"
+            return "帅/将只能沿横竖方向走一格"
+        if pt == "A":
+            if not self.in_palace(r2, c2, color):
+                return "仕/士不能出九宫"
+            return "仕/士只能沿九宫斜线走一格"
+        if pt == "E":
+            if (color == "r" and r2 > 4) or (color == "b" and r2 < 5):
+                return "相/象不能过河"
+            if abs(r2 - r1) != 2 or abs(c2 - c1) != 2:
+                return "相/象只能走田字（斜两格）"
+            lr, lc = (r1 + r2) // 2, (c1 + c2) // 2
+            if self.grid[lr][lc] != EMPTY:
+                return "塞象眼，相/象不能飞"
+        if pt == "H":
+            if (abs(r2 - r1), abs(c2 - c1)) not in ((1, 2), (2, 1)):
+                return "马只能走日字"
+            leg = ((r1 + r2) // 2, c1) if abs(r2 - r1) == 2 else (r1, (c1 + c2) // 2)
+            if self.grid[leg[0]][leg[1]] != EMPTY:
+                return "蹩马腿，马不能跳"
+        if pt == "C":
+            if r1 != r2 and c1 != c2:
+                return "炮只能走直线"
+            cnt = self._count_between(r1, c1, r2, c2)
+            if target == EMPTY:
+                if cnt != 0:
+                    return "炮不能越过棋子走（直线无子可走，吃子才隔炮架）"
+            else:
+                if cnt != 1:
+                    return "炮吃子必须且只能隔一个炮架（当前中间有 %d 个子）" % cnt
+        if pt == "R":
+            if r1 != r2 and c1 != c2:
+                return "车只能走直线"
+            if self._count_between(r1, c1, r2, c2) != 0:
+                return "车被棋子挡住，不能越过"
+        if pt == "P":
+            forward_ok = (r2 == r1 + 1) if color == "r" else (r2 == r1 - 1)
+            crossed = self.crossed_river(r1, color)
+            if (color == "r" and r2 < r1) or (color == "b" and r2 > r1):
+                return "兵/卒不能后退"
+            if forward_ok:
+                pass
+            elif r2 == r1 and abs(c2 - c1) == 1:
+                if not crossed:
+                    return "兵/卒未过河不能横走"
+            else:
+                return "兵/卒每次只能走一格（向前或过河后横走）"
+        return "不符合该棋子的走法规则"
+
     # ---------------------------------------------------------------- 序列化
 
     def to_ascii(self):
@@ -349,6 +422,50 @@ class Board:
                 row = int(parts[0]) - 1
                 for col, ch in enumerate(parts[1:]):
                     g[row][col] = ch
+        return cls(g)
+
+    def mirror(self):
+        """行列都镜像的新棋盘（黑方视角：黑底在下、a↔i 对调）。"""
+        g = [[EMPTY] * self.COLS for _ in range(self.ROWS)]
+        for r in range(self.ROWS):
+            for c in range(self.COLS):
+                g[self.ROWS - 1 - r][self.COLS - 1 - c] = self.grid[r][c]
+        return Board(g)
+
+    def to_fen(self):
+        """FEN 棋盘部分（行 10→1，数字表示空位，红大写黑小写）。"""
+        ranks = []
+        for r in range(self.ROWS - 1, -1, -1):
+            empty = 0
+            rank = []
+            for c in range(self.COLS):
+                p = self.grid[r][c]
+                if p == EMPTY:
+                    empty += 1
+                else:
+                    if empty:
+                        rank.append(str(empty))
+                        empty = 0
+                    rank.append(p)
+            if empty:
+                rank.append(str(empty))
+            ranks.append("".join(rank))
+        return "/".join(ranks)
+
+    @classmethod
+    def from_fen(cls, fen):
+        """从 FEN 棋盘部分还原（行 10→1）。"""
+        g = [[EMPTY] * cls.COLS for _ in range(cls.ROWS)]
+        ranks = fen.split()[0].split("/")
+        for i, rank in enumerate(ranks):  # i=0 → 行 10
+            r = cls.ROWS - 1 - i
+            c = 0
+            for ch in rank:
+                if ch.isdigit():
+                    c += int(ch)
+                else:
+                    g[r][c] = ch
+                    c += 1
         return cls(g)
 
     # ---------------------------------------------------------------- 相等/哈希
